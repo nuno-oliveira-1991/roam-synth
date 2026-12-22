@@ -1,0 +1,454 @@
+import type { Loop, SeqNote } from '../sequencer.ts';
+import { STEPS_PER_BAR, stepsOf } from '../sequencer.ts';
+import { layout, noteName } from './keyboard.ts';
+
+export type Tool = 'draw' | 'lasso' | 'erase';
+
+export interface RollEvents {
+  before: () => void;
+  changed: () => void;
+  preview: (note: number) => void;
+  selected: (count: number) => void;
+  hover: (where: string) => void;
+}
+
+type Drag =
+  | { mode: 'draw'; note: SeqNote; y: number; stretched: boolean }
+  | { mode: 'length'; notes: SeqNote[]; from: number[]; step: number }
+  | { mode: 'move'; notes: SeqNote[]; from: { step: number; note: number }[]; step: number; pitch: number; x: number; y: number; moved: boolean; click: SeqNote | null }
+  | { mode: 'lasso'; path: [number, number][]; add: boolean }
+  | { mode: 'erase'; erased: boolean };
+
+function inside(x: number, y: number, path: [number, number][]): boolean {
+  let hit = false;
+  for (let i = 0, j = path.length - 1; i < path.length; j = i++) {
+    const a = path[i];
+    const b = path[j];
+    if (!a || !b) continue;
+    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) hit = !hit;
+  }
+  return hit;
+}
+
+export class Roll {
+  tool: Tool = 'draw';
+  readonly selection = new Set<SeqNote>();
+  private readonly canvas: HTMLCanvasElement;
+  private readonly g: CanvasRenderingContext2D;
+  private readonly events: RollEvents;
+  private loop: Loop | null = null;
+  private low = 48;
+  private keys = layout(48);
+  private playhead: number | null = null;
+  private drag: Drag | null = null;
+  private ghost: { note: number; step: number } | null = null;
+  private lastLength = 1;
+  private width = 1;
+  private height = 1;
+
+  constructor(canvas: HTMLCanvasElement, events: RollEvents) {
+    this.canvas = canvas;
+    const g = canvas.getContext('2d');
+    if (!g) throw new Error('no 2d canvas');
+    this.g = g;
+    this.events = events;
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.wire();
+  }
+
+  set(loop: Loop, low: number): void {
+    if (loop !== this.loop) this.select([]);
+    this.loop = loop;
+    if (low !== this.low) {
+      this.low = low;
+      this.keys = layout(low);
+    }
+    for (const n of this.selection) if (!loop.notes.includes(n)) this.selection.delete(n);
+    this.draw();
+  }
+
+  setTool(tool: Tool): void {
+    this.tool = tool;
+    this.canvas.dataset.tool = tool;
+    this.ghost = null;
+    this.draw();
+  }
+
+  setPlayhead(step: number | null): void {
+    if (step === this.playhead) return;
+    this.playhead = step;
+    this.draw();
+  }
+
+  selectAll(): void {
+    this.select(this.loop?.notes ?? []);
+  }
+
+  deselect(): boolean {
+    if (!this.selection.size) return false;
+    this.select([]);
+    this.draw();
+    return true;
+  }
+
+  deleteSelected(): boolean {
+    const loop = this.loop;
+    if (!loop || !this.selection.size) return false;
+    this.events.before();
+    loop.notes = loop.notes.filter((n) => !this.selection.has(n));
+    this.select([]);
+    this.events.changed();
+    return true;
+  }
+
+  nudge(steps: number, semitones: number): boolean {
+    const loop = this.loop;
+    if (!loop || !this.selection.size) return false;
+    const sel = [...this.selection];
+    const total = stepsOf(loop);
+    const first = Math.min(...sel.map((n) => n.step));
+    const last = Math.max(...sel.map((n) => n.step + n.length));
+    const by = Math.max(-first, Math.min(total - last, steps));
+    this.events.before();
+    for (const n of sel) {
+      n.step += by;
+      n.note = Math.max(0, Math.min(127, n.note + semitones));
+    }
+    if (semitones && sel[0]) this.events.preview(sel[0].note);
+    this.events.changed();
+    return true;
+  }
+
+  copy(): SeqNote[] {
+    return [...this.selection].map((n) => ({ ...n }));
+  }
+
+  paste(notes: SeqNote[]): void {
+    const loop = this.loop;
+    if (!loop || !notes.length) return;
+    const total = stepsOf(loop);
+    this.events.before();
+    const added = notes.filter((n) => n.step < total).map((n) => ({ ...n, length: Math.min(n.length, total - n.step) }));
+    loop.notes.push(...added);
+    this.select(added);
+    this.events.changed();
+  }
+
+  private resize(): void {
+    const r = this.canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.width = Math.max(1, r.width);
+    this.height = Math.max(1, r.height);
+    this.canvas.width = Math.round(this.width * dpr);
+    this.canvas.height = Math.round(this.height * dpr);
+    this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.draw();
+  }
+
+  private select(notes: Iterable<SeqNote>): void {
+    this.selection.clear();
+    for (const n of notes) this.selection.add(n);
+    this.events.selected(this.selection.size);
+  }
+
+  private get total(): number {
+    return this.loop ? stepsOf(this.loop) : STEPS_PER_BAR;
+  }
+
+  private get row(): number {
+    return this.height / this.total;
+  }
+
+  private column(note: number): { x: number; w: number } | null {
+    const k = this.keys[note - this.low];
+    if (!k) return null;
+    const white = this.keys.white * this.width;
+    return { x: k.x * this.width, w: Math.max(4, white * (k.black ? 0.42 : 0.6)) };
+  }
+
+  private pitchAt(x: number): number {
+    const u = x / this.width;
+    let best = this.low;
+    let dist = Infinity;
+    for (const k of this.keys) {
+      const d = Math.abs(k.x - u);
+      if (d < dist) {
+        dist = d;
+        best = k.note;
+      }
+    }
+    return best;
+  }
+
+  private stepAt(y: number): number {
+    return Math.max(0, Math.min(this.total - 1, Math.floor(y / this.row)));
+  }
+
+  private noteAt(x: number, y: number): SeqNote | null {
+    const loop = this.loop;
+    if (!loop) return null;
+    const step = this.stepAt(y);
+    const pitch = this.pitchAt(x);
+    const col = this.column(pitch);
+    if (!col || Math.abs(x - col.x) > col.w * 0.75) return null;
+    for (let i = loop.notes.length - 1; i >= 0; i--) {
+      const n = loop.notes[i];
+      if (n && n.note === pitch && step >= n.step && step < n.step + n.length) return n;
+    }
+    return null;
+  }
+
+  private onTail(n: SeqNote, y: number): boolean {
+    const end = (n.step + n.length) * this.row;
+    return y > end - Math.max(4, Math.min(this.row * 0.5, 10));
+  }
+
+  draw(): void {
+    const { g, width: w, height: h } = this;
+    const loop = this.loop;
+    const total = this.total;
+    const row = this.row;
+    g.clearRect(0, 0, w, h);
+    for (const k of this.keys) {
+      if (k.black) continue;
+      const x = Math.round(k.x * w);
+      g.fillStyle = k.note % 12 === 0 ? '#2a2a2a' : '#121212';
+      g.fillRect(x, 0, 1, h);
+    }
+    for (let s = 0; s <= total; s++) {
+      if (row < 5 && s % 4) continue;
+      const y = Math.min(h - 1, Math.round(s * row));
+      g.fillStyle = s % STEPS_PER_BAR === 0 ? '#3a3a3a' : s % 4 === 0 ? '#1f1f1f' : '#0e0e0e';
+      g.fillRect(0, y, w, 1);
+    }
+    const head = this.playhead;
+    const rect = (n: { note: number; step: number; length: number }) => {
+      const col = this.column(n.note);
+      if (!col) return null;
+      const y = Math.round(n.step * row + 1);
+      return { x: Math.round(col.x - col.w / 2), y, w: Math.round(col.w), h: Math.max(2, Math.round(Math.min(n.length, total - n.step) * row - 2)) };
+    };
+    for (const n of loop?.notes ?? []) {
+      if (n.step >= total) continue;
+      const r = rect(n);
+      if (!r) {
+        g.fillStyle = '#8a8a8a';
+        g.fillRect(n.note < this.low ? 0 : w - 3, n.step * row + 1, 3, Math.max(1, n.length * row - 2));
+        continue;
+      }
+      const on = head !== null && head >= n.step && head < n.step + n.length;
+      const sel = this.selection.has(n);
+      g.globalAlpha = on || sel ? 1 : 0.3 + 0.45 * n.velocity;
+      g.fillStyle = '#fff';
+      g.fillRect(r.x, r.y, r.w, r.h);
+      g.globalAlpha = 1;
+      if (sel) {
+        g.strokeStyle = '#fff';
+        g.lineWidth = 1;
+        g.strokeRect(r.x - 2.5, r.y - 2.5, r.w + 5, r.h + 5);
+      }
+    }
+    if (this.ghost && !this.drag && this.tool === 'draw') {
+      const r = rect({ ...this.ghost, length: Math.min(this.lastLength, total - this.ghost.step) });
+      if (r) {
+        g.strokeStyle = '#8a8a8a';
+        g.setLineDash([2, 2]);
+        g.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        g.setLineDash([]);
+      }
+    }
+    const d = this.drag;
+    if (d?.mode === 'lasso' && d.path.length > 1) {
+      g.strokeStyle = '#fff';
+      g.setLineDash([3, 3]);
+      g.beginPath();
+      d.path.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath();
+      g.stroke();
+      g.setLineDash([]);
+    }
+    if (head !== null) {
+      g.fillStyle = '#fff';
+      g.fillRect(0, Math.round(head * row), w, 1);
+    }
+  }
+
+  private eraseAt(x: number, y: number, d: { erased: boolean }): void {
+    const loop = this.loop;
+    const hit = this.noteAt(x, y);
+    if (!loop || !hit) return;
+    if (!d.erased) this.events.before();
+    d.erased = true;
+    loop.notes = loop.notes.filter((n) => n !== hit);
+    this.selection.delete(hit);
+    this.events.changed();
+  }
+
+  private where(x: number, y: number): string {
+    const step = this.stepAt(y);
+    const hit = this.noteAt(x, y);
+    const bar = Math.floor(step / STEPS_PER_BAR) + 1;
+    const beat = Math.floor((step % STEPS_PER_BAR) / 4) + 1;
+    const at = `${noteName(hit?.note ?? this.pitchAt(x))} · ${bar}.${beat}.${(step % 4) + 1}`;
+    return hit ? `${at} · ${hit.length} step${hit.length > 1 ? 's' : ''}` : at;
+  }
+
+  private cursor(x: number, y: number, shift: boolean): string {
+    if (this.tool === 'erase') return 'not-allowed';
+    const hit = this.noteAt(x, y);
+    if (hit && this.onTail(hit, y)) return 'ns-resize';
+    if (hit) return this.tool === 'draw' && !this.selection.has(hit) ? 'pointer' : 'move';
+    return this.tool === 'lasso' || shift ? 'crosshair' : 'cell';
+  }
+
+  private wire(): void {
+    const local = (e: MouseEvent) => {
+      const r = this.canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.canvas.addEventListener('pointerdown', (e) => {
+      const loop = this.loop;
+      if (!loop || (e.button !== 0 && e.button !== 2)) return;
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      const { x, y } = local(e);
+      if (e.button === 2 || this.tool === 'erase') {
+        const d = { mode: 'erase' as const, erased: false };
+        this.drag = d;
+        this.eraseAt(x, y, d);
+        return;
+      }
+      const hit = this.noteAt(x, y);
+      if (hit) {
+        if (e.shiftKey) {
+          if (this.selection.has(hit)) this.selection.delete(hit);
+          else this.selection.add(hit);
+          this.events.selected(this.selection.size);
+          this.draw();
+          return;
+        }
+        const group = this.selection.has(hit) ? [...this.selection] : [hit];
+        if (this.onTail(hit, y)) {
+          this.events.before();
+          this.drag = { mode: 'length', notes: group, from: group.map((n) => n.length), step: this.stepAt(y) };
+          return;
+        }
+        if (this.tool === 'lasso' && !this.selection.has(hit)) this.select([hit]);
+        this.drag = {
+          mode: 'move',
+          notes: group,
+          from: group.map((n) => ({ step: n.step, note: n.note })),
+          step: this.stepAt(y),
+          pitch: this.pitchAt(x),
+          x,
+          y,
+          moved: false,
+          click: this.tool === 'draw' && !this.selection.has(hit) ? hit : null,
+        };
+        this.draw();
+        return;
+      }
+      if (this.tool === 'lasso' || e.shiftKey) {
+        if (!e.shiftKey) this.select([]);
+        this.drag = { mode: 'lasso', path: [[x, y]], add: e.shiftKey };
+        this.draw();
+        return;
+      }
+      if (this.selection.size) this.select([]);
+      this.events.before();
+      const step = this.stepAt(y);
+      const note: SeqNote = { step, length: Math.min(this.lastLength, this.total - step), note: this.pitchAt(x), velocity: 0.8 };
+      loop.notes.push(note);
+      this.drag = { mode: 'draw', note, y, stretched: false };
+      this.events.preview(note.note);
+      this.events.changed();
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      const { x, y } = local(e);
+      this.canvas.style.cursor = this.drag ? this.canvas.style.cursor : this.cursor(x, y, e.shiftKey);
+      this.events.hover(this.where(x, y));
+      const d = this.drag;
+      if (!d) {
+        const ghost = { note: this.pitchAt(x), step: this.stepAt(y) };
+        if (ghost.note !== this.ghost?.note || ghost.step !== this.ghost?.step) {
+          this.ghost = this.noteAt(x, y) ? null : ghost;
+          this.draw();
+        }
+        return;
+      }
+      const total = this.total;
+      if (d.mode === 'erase') this.eraseAt(x, y, d);
+      else if (d.mode === 'draw') {
+        if (!d.stretched && Math.abs(y - d.y) < Math.max(4, this.row / 2)) return;
+        d.stretched = true;
+        const length = Math.max(1, Math.min(total - d.note.step, this.stepAt(y) - d.note.step + 1));
+        if (length !== d.note.length) {
+          d.note.length = length;
+          this.lastLength = length;
+          this.events.changed();
+        }
+      } else if (d.mode === 'length') {
+        const by = this.stepAt(y) - d.step;
+        d.notes.forEach((n, i) => (n.length = Math.max(1, Math.min(total - n.step, (d.from[i] ?? 1) + by))));
+        if (d.notes.length === 1 && d.notes[0]) this.lastLength = d.notes[0].length;
+        this.events.changed();
+      } else if (d.mode === 'move') {
+        if (!d.moved && Math.hypot(x - d.x, y - d.y) < 4) return;
+        if (!d.moved) {
+          d.moved = true;
+          this.events.before();
+        }
+        const first = Math.min(...d.from.map((f) => f.step));
+        const last = Math.max(...d.notes.map((n, i) => (d.from[i]?.step ?? 0) + n.length));
+        const by = Math.max(-first, Math.min(total - last, this.stepAt(y) - d.step));
+        const semis = this.pitchAt(x) - d.pitch;
+        let moved = false;
+        d.notes.forEach((n, i) => {
+          const f = d.from[i];
+          if (!f) return;
+          const step = f.step + by;
+          const note = Math.max(0, Math.min(127, f.note + semis));
+          if (step !== n.step || note !== n.note) moved = true;
+          n.step = step;
+          n.note = note;
+        });
+        if (moved) {
+          if (semis && d.notes[0]) this.events.preview(d.notes[0].note);
+          this.events.changed();
+        }
+      } else {
+        d.path.push([x, y]);
+        this.draw();
+      }
+    });
+    this.canvas.addEventListener('pointerleave', () => {
+      this.ghost = null;
+      this.events.hover('');
+      this.draw();
+    });
+    const end = () => {
+      const d = this.drag;
+      this.drag = null;
+      if (!d || !this.loop) return;
+      if (d.mode === 'move' && !d.moved && d.click) {
+        this.events.before();
+        const gone = d.click;
+        this.loop.notes = this.loop.notes.filter((n) => n !== gone);
+        this.events.changed();
+      } else if (d.mode === 'lasso') {
+        const row = this.row;
+        const caught = this.loop.notes.filter((n) => {
+          const col = this.column(n.note);
+          if (!col) return false;
+          for (let s = 0; s < n.length; s++) if (inside(col.x, (n.step + s + 0.5) * row, d.path)) return true;
+          return false;
+        });
+        this.select(d.add ? [...this.selection, ...caught] : caught);
+      }
+      this.draw();
+    };
+    this.canvas.addEventListener('pointerup', end);
+    this.canvas.addEventListener('pointercancel', end);
+  }
+}

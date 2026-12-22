@@ -1,0 +1,19 @@
+{
+  "name": "roam-synth",
+  "version": "0.1.0",
+  "description": "roam synth: a warm analog-style synth with eight loops, each with its own sound, in the browser",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite --open",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run typecheck && node tests/smoke.test.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

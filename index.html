@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>-R-O-A-M-</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='black'/%3E%3Cpath d='M3 10c1-4 6-6 9-4s2 6-1 6-6 1-8-2z' fill='none' stroke='white'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="bar">
+        <span class="brand" title="roam synth · a synth with eight loops, each with its own sound">roam synth</span>
+        <button id="play" type="button" class="btn" title="play the current loop from the top, or stop · space">▶</button>
+        <button id="rec" type="button" class="btn" title="record what you play into the loop as it goes round, on the nearest step · r">rec</button>
+        <button id="click" type="button" class="btn" title="a metronome while the loop plays">click</button>
+        <label class="field" title="tempo, in beats a minute">bpm <input id="bpm" type="number" min="30" max="240" step="1" title="tempo, in beats a minute · 30 to 240" /></label>
+        <span class="sep"></span>
+        <div class="seg" id="views">
+          <button type="button" class="btn" data-view="roll" title="the loop's notes, to draw and edit">roll</button>
+          <button type="button" class="btn" data-view="map" title="a contour map that moves with the sound">map</button>
+        </div>
+        <span class="grow"></span>
+        <div class="nav">
+          <button id="prev" type="button" class="btn" title="the previous preset on the current loop · ←">‹</button>
+          <span id="preset-name"></span>
+          <button id="next" type="button" class="btn" title="the next preset on the current loop · →">›</button>
+        </div>
+        <span class="grow"></span>
+        <span id="midi" class="dim">midi</span>
+        <label class="field" title="output level">vol <input id="volume" type="range" min="0" max="100" title="output level" /></label>
+      </header>
+
+      <main>
+        <aside id="side">
+          <section id="loops">
+            <div class="side-head">
+              <span class="dim" title="eight loops, each with its own notes and its own sound">loops</span>
+              <span class="grow"></span>
+              <button id="chain" type="button" class="btn" title="play every loop with notes in turn, each when the one before comes round">chain</button>
+            </div>
+            <ol id="loop-list"></ol>
+          </section>
+          <section id="browser" aria-label="presets">
+            <div class="side-head"><span class="dim" title="sounds for the current loop">sounds</span></div>
+            <input id="search" type="search" placeholder="search" autocomplete="off" title="find presets by name or kind" />
+            <div id="chips" role="toolbar" aria-label="filter presets"></div>
+            <ul id="presets"></ul>
+            <div class="browser-foot">
+              <button id="save" type="button" class="btn" title="keep the current loop's sound as a preset of your own, under mine">save as</button>
+              <form id="save-form" hidden>
+                <input id="save-name" placeholder="name" maxlength="40" autocomplete="off" title="a name for your preset · enter saves, esc cancels" />
+              </form>
+            </div>
+          </section>
+        </aside>
+
+        <section id="stage">
+          <div id="view">
+            <canvas id="roll" aria-label="loop" data-tool="draw"></canvas>
+            <canvas id="contour" aria-hidden="true"></canvas>
+          </div>
+
+          <div id="tools">
+            <div class="seg" id="tool">
+              <button type="button" class="btn" data-tool="draw" title="draw · click to add a note, drag down to make it longer; click a note to remove it, drag it to move it, drag its lower edge to resize · shift-drag lassoes · b">draw</button>
+              <button type="button" class="btn" data-tool="lasso" title="lasso · drag round notes to select them (shift adds), then drag them, ↑ ↓ ← → to nudge, ⌫ to delete, ⌘c ⌘v to copy · v">lasso</button>
+              <button type="button" class="btn" data-tool="erase" title="erase · click or drag over notes to remove them; right-drag erases with any tool · c">erase</button>
+            </div>
+            <button id="delete" type="button" class="btn" title="remove the selected notes · ⌫" disabled>delete</button>
+            <span class="sep"></span>
+            <div class="seg" id="bars"></div>
+            <button id="dup" type="button" class="btn" title="copy the current loop, notes and sound, into the next empty loop and go there">dup</button>
+            <button id="undo" type="button" class="btn" title="take back the last change to the notes · ⌘z">undo</button>
+            <span class="grow"></span>
+            <span id="where" class="dim"></span>
+          </div>
+
+          <div id="controls">
+            <div id="macros"></div>
+            <div id="deck"></div>
+          </div>
+
+          <div id="keybar">
+            <div class="octave">
+              <button id="oct-down" type="button" class="btn" title="the keyboard an octave down · z">−</button>
+              <span id="octave" title="the lowest note of the keyboard"></span>
+              <button id="oct-up" type="button" class="btn" title="the keyboard an octave up · x">+</button>
+            </div>
+            <button id="hold" type="button" class="btn" title="keep notes ringing after you let go, like a sustain pedal">hold</button>
+          </div>
+          <div id="keyboard" aria-label="keyboard"></div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
