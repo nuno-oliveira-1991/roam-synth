@@ -93,7 +93,7 @@ try {
   await page.keyboard.press('z');
   assert.equal(await page.textContent('#octave'), 'c3');
 
-  step('dragging the tone knob up raises tone; double-click returns it');
+  step('dragging the tone knob up raises tone and marks the sound changed; double-click returns it');
   const before = await page.evaluate(() => window.roam.sound().macros.tone);
   const tone = await page.locator('.knob[data-macro="tone"] svg').boundingBox();
   await page.$eval('#search', (el) => el.blur());
@@ -103,8 +103,13 @@ try {
   await page.mouse.up();
   const after = await page.evaluate(() => window.roam.sound().macros.tone);
   assert.ok(after > before + 0.15, `tone went from ${before} to ${after}`);
+  const edited = () => page.$eval('#preset-name', (el) => el.classList.contains('edited'));
+  assert.equal(await edited(), true);
+  assert.equal(await page.textContent('.loop[data-loop="0"] .loop-sound'), 'amber keys*');
   await page.dblclick('.knob[data-macro="tone"]');
   assert.equal(await page.evaluate(() => window.roam.sound().macros.tone), before);
+  assert.equal(await edited(), false);
+  assert.equal(await page.textContent('.loop[data-loop="0"] .loop-sound'), 'amber keys');
 
   step('a preset from the list loads its knobs; arrows step through the list');
   await page.fill('#search', 'fog');
@@ -123,14 +128,22 @@ try {
   assert.deepEqual(await page.$$eval('.preset-name', (els) => els.map((e) => e.textContent)), ['slow tide']);
   await page.click('.chip[data-filter="all"]');
 
-  step('every setting has a knob; turning one changes the patch and marks the preset edited');
+  step('every setting has a knob; turning one changes the patch, reaches a held note and marks the preset edited');
   assert.equal(await page.locator('#deck .knob').count(), 25);
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.roam.engine.sounding === 1);
+  const heldCutoff = () => page.evaluate(() => window.roam.engine.voices[0].filter.frequency.value);
+  const openCutoff = await heldCutoff();
   const cutoff = await page.locator('.knob[data-key="cutoff"] svg').boundingBox();
   await page.mouse.move(cutoff.x + cutoff.width / 2, cutoff.y + cutoff.height / 2);
   await page.mouse.down();
   await page.mouse.move(cutoff.x + cutoff.width / 2, cutoff.y + cutoff.height / 2 + 400, { steps: 6 });
   await page.mouse.up();
   assert.ok((await page.evaluate(() => window.roam.sound().patch.cutoff)) < 300);
+  await page.waitForTimeout(200);
+  const closedCutoff = await heldCutoff();
+  assert.ok(closedCutoff < openCutoff / 3, `the held note's filter went from ${openCutoff} to ${closedCutoff}`);
+  await page.keyboard.up('a');
   assert.equal(await page.getAttribute('#preset-name', 'class'), 'edited');
   const filterType = await page.locator('.knob[data-key="filterType"]');
   await filterType.focus();
@@ -267,6 +280,21 @@ try {
   await page.keyboard.press('Meta+z');
   assert.equal(await page.evaluate(() => window.roam.seq.loop.notes.length), 2);
   await page.keyboard.press('b');
+
+  step('pasting or dragging notes onto notes replaces them rather than stacking them');
+  await page.keyboard.press('Meta+a');
+  await page.keyboard.press('Meta+c');
+  await page.keyboard.press('Meta+v');
+  assert.equal(await page.evaluate(() => window.roam.seq.loop.notes.length), 2);
+  assert.equal(await page.evaluate(() => window.roam.roll.selection.size), 2);
+  await page.keyboard.press('Escape');
+  await page.mouse.move(x60, box.y + r16 * 8.3);
+  await page.mouse.down();
+  await page.mouse.move(x60, box.y + r16 * 0.3, { steps: 6 });
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.roam.seq.loop.notes.map((n) => n.step)), [0]);
+  await page.keyboard.press('Meta+z');
+  assert.deepEqual(await page.evaluate(() => window.roam.seq.loop.notes.map((n) => n.step).sort((a, b) => a - b)), [0, 8]);
 
   step('× removes a loop, and undo brings it back');
   await page.hover('.loop[data-loop="1"]');

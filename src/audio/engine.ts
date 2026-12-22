@@ -59,6 +59,7 @@ export class Engine {
   private sustainOn = false;
   private reverbLength = 0;
   private lastNote: number | null = null;
+  private group = 0;
   private readonly wiring: Wiring;
   private readonly vibrato: { osc: OscillatorNode; depth: GainNode };
   private readonly drive: GainNode;
@@ -213,14 +214,16 @@ export class Engine {
     return { ...this.macros };
   }
 
-  load(patch: Patch, macros: Macros): void {
+  load(patch: Patch, macros: Macros, group = this.group): void {
     this.macros = { ...macros };
+    this.group = group;
     this.setPatch(patch);
   }
 
   setPatch(patch: Patch): void {
     this.patch = { ...patch };
     const now = this.ctx.currentTime;
+    for (const v of this.voices) if (v.group === this.group) v.use(this.patch, now);
     this.delayL.delayTime.setTargetAtTime(patch.delay, now, 0.05);
     this.delayR.delayTime.setTargetAtTime(patch.delay, now, 0.05);
     this.fbL.gain.setTargetAtTime(patch.feedback, now, 0.05);
@@ -246,11 +249,11 @@ export class Engine {
   noteOn(note: number, velocity = 0.8): void {
     const now = this.ctx.currentTime;
     for (const v of this.voices) if (v.note === note && !v.seq && v.released === null) v.release(now);
-    this.add(note, velocity, now + 0.002, false);
+    this.add(note, velocity, now + 0.002, false, this.patch, this.group);
   }
 
-  playAt(note: number, velocity: number, start: number, end: number, patch: Patch = this.patch): void {
-    const voice = this.add(note, velocity, start, true, patch);
+  playAt(note: number, velocity: number, start: number, end: number, patch: Patch = this.patch, group = this.group): void {
+    const voice = this.add(note, velocity, start, true, patch, group);
     voice.release(Math.max(start + 0.01, end));
   }
 
@@ -277,7 +280,7 @@ export class Engine {
     o.onended = () => g.disconnect();
   }
 
-  private add(note: number, velocity: number, time: number, seq: boolean, patch: Patch = this.patch): Voice {
+  private add(note: number, velocity: number, time: number, seq: boolean, patch: Patch, group: number): Voice {
     const now = this.ctx.currentTime;
     if (this.voices.length >= MAX_VOICES) {
       const oldest = this.voices.find((v) => !v.held(now)) ?? this.voices.find((v) => v.start <= now) ?? this.voices[0];
@@ -286,7 +289,7 @@ export class Engine {
         this.voices = this.voices.filter((v) => v !== oldest);
       }
     }
-    const voice = new Voice(this.ctx, this.wiring, patch, note, clamp(velocity, 0, 1), this.macros.color, this.toneMult(), time, this.lastNote);
+    const voice = new Voice(this.ctx, this.wiring, patch, group, note, clamp(velocity, 0, 1), this.macros.color, this.toneMult(), time, this.lastNote);
     voice.seq = seq;
     this.lastNote = note;
     voice.whenDone(() => {
@@ -345,7 +348,7 @@ export class Engine {
     const now = this.ctx.currentTime;
     const to = (p: AudioParam, v: number) => p.setTargetAtTime(v, now, 0.04);
     const mult = this.toneMult();
-    for (const v of this.voices) v.setTone(mult, now);
+    for (const v of this.voices) v.refresh(color, mult, now);
     to(this.low.gain, (0.5 - tone) * 6);
     to(this.high.gain, (tone - 0.5) * 10);
 

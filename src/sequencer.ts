@@ -39,6 +39,16 @@ export function emptySong(sound: Sound): Song {
   return { bpm: 96, loops: Array.from({ length: LOOP_COUNT }, () => ({ bars: 1, notes: [], sound: structuredClone(sound) })), current: 0, chain: false, click: false };
 }
 
+export function withoutDoubles(notes: SeqNote[], keep: ReadonlySet<SeqNote> = new Set()): SeqNote[] {
+  const at = new Map<string, SeqNote>();
+  for (const n of notes) {
+    const key = `${n.step}:${n.note}`;
+    const there = at.get(key);
+    if (!there || keep.has(n) || !keep.has(there)) at.set(key, n);
+  }
+  return notes.filter((n) => at.get(`${n.step}:${n.note}`) === n);
+}
+
 export function cleanSound(raw: unknown, fallback: Sound): Sound {
   if (!raw || typeof raw !== 'object') return structuredClone(fallback);
   const r = raw as Record<string, unknown>;
@@ -75,7 +85,7 @@ export function cleanSong(raw: unknown, fallback: Sound): Song {
             return [{ step, note, length: clamp(Math.round(num(nr.length, 1)), 1, 4 * STEPS_PER_BAR), velocity: clamp(num(nr.velocity, 0.8), 0.05, 1) }];
           })
         : [];
-      song.loops[i] = { bars, notes, sound: cleanSound(lr.sound, fallback) };
+      song.loops[i] = { bars, notes: withoutDoubles(notes), sound: cleanSound(lr.sound, fallback) };
     });
   }
   return song;
@@ -85,7 +95,7 @@ export const stepsOf = (loop: Loop): number => loop.bars * STEPS_PER_BAR;
 
 export interface SeqHost {
   now: () => number;
-  play: (note: number, velocity: number, start: number, end: number, sound: Sound) => void;
+  play: (note: number, velocity: number, start: number, end: number, sound: Sound, loop: number) => void;
   click: (time: number, accent: boolean) => void;
   stopAll: () => void;
 }
@@ -278,7 +288,7 @@ export class Sequencer {
         this.skip.delete(n);
         if (Math.abs(passed - at.time) < dur / 2) continue;
       }
-      this.host.play(n.note, n.velocity, at.time, at.time + n.length * dur - 0.008, loop.sound);
+      this.host.play(n.note, n.velocity, at.time, at.time + n.length * dur - 0.008, loop.sound, at.loop);
     }
   }
 

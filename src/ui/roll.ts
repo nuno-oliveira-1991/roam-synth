@@ -1,5 +1,5 @@
 import type { Loop, SeqNote } from '../sequencer.ts';
-import { STEPS_PER_BAR, stepsOf } from '../sequencer.ts';
+import { STEPS_PER_BAR, stepsOf, withoutDoubles } from '../sequencer.ts';
 import { layout, noteName } from './keyboard.ts';
 
 export type Tool = 'draw' | 'lasso' | 'erase';
@@ -114,6 +114,7 @@ export class Roll {
       n.step += by;
       n.note = Math.max(0, Math.min(127, n.note + semitones));
     }
+    this.settle(loop, sel);
     if (semitones && sel[0]) this.events.preview(sel[0].note);
     this.events.changed();
     return true;
@@ -130,8 +131,18 @@ export class Roll {
     this.events.before();
     const added = notes.filter((n) => n.step < total).map((n) => ({ ...n, length: Math.min(n.length, total - n.step) }));
     loop.notes.push(...added);
+    this.settle(loop, added);
     this.select(added);
     this.events.changed();
+  }
+
+  private settle(loop: Loop, moved: SeqNote[]): boolean {
+    const before = loop.notes.length;
+    loop.notes = withoutDoubles(loop.notes, new Set(moved));
+    if (loop.notes.length === before) return false;
+    for (const n of this.selection) if (!loop.notes.includes(n)) this.selection.delete(n);
+    this.events.selected(this.selection.size);
+    return true;
   }
 
   private resize(): void {
@@ -431,7 +442,9 @@ export class Roll {
       const d = this.drag;
       this.drag = null;
       if (!d || !this.loop) return;
-      if (d.mode === 'move' && !d.moved && d.click) {
+      if (d.mode === 'move' && d.moved) {
+        if (this.settle(this.loop, d.notes)) this.events.changed();
+      } else if (d.mode === 'move' && d.click) {
         this.events.before();
         const gone = d.click;
         this.loop.notes = this.loop.notes.filter((n) => n !== gone);

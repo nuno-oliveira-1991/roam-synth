@@ -129,6 +129,12 @@ export const BASE: Patch = {
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
+export function sameSound(preset: Preset, patch: Patch, macros: Macros): boolean {
+  if (preset.patch.oscA !== patch.oscA || preset.patch.oscB !== patch.oscB || preset.patch.filterType !== patch.filterType) return false;
+  if (PARAMS.some((spec) => Math.abs(preset.patch[spec.key] - patch[spec.key]) > spec.step / 2)) return false;
+  return MACROS.every((m) => Math.abs(preset.macros[m] - macros[m]) < 0.005);
+}
+
 export function cleanPatch(raw: unknown): Patch {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const patch: Patch = { ...BASE };

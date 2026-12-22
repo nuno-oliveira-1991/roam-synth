@@ -1,6 +1,6 @@
 import './styles.css';
 import { Engine } from './audio/engine.ts';
-import { MACRO_HELP, MACROS, type Macros, type Patch, type Preset } from './audio/patch.ts';
+import { MACRO_HELP, MACROS, sameSound, type Macros, type Patch, type Preset } from './audio/patch.ts';
 import { FACTORY } from './audio/presets.ts';
 import { startMidi } from './midi.ts';
 import { BAR_CHOICES, LOOP_COUNT, Sequencer, stepsOf, type SeqNote, type Sound } from './sequencer.ts';
@@ -62,8 +62,8 @@ function at(time: number, fn: () => void): void {
 
 const seq = new Sequencer(state.song, {
   now: () => engine.ctx.currentTime,
-  play: (note, velocity, start, end, sound) => {
-    engine.playAt(note, velocity, start, end, sound.patch);
+  play: (note, velocity, start, end, sound, loop) => {
+    engine.playAt(note, velocity, start, end, sound.patch, loop);
     at(start, () => {
       seqLit.set(note, (seqLit.get(note) ?? 0) + 1);
       keyboard.light(note, true);
@@ -97,18 +97,25 @@ function showName(): void {
   name.title = `loop ${seq.song.current + 1} plays ${s.name}${s.edited ? ', changed since it was picked · save as keeps it' : ''}`;
 }
 
+function soundChanged(): void {
+  const s = sound();
+  const preset = presetOf(s);
+  s.edited = preset ? !sameSound(preset, s.patch, s.macros) : true;
+  showName();
+  showLoops();
+  persist();
+}
+
+function setMacro(m: keyof Macros, v: number): void {
+  engine.setMacro(m, v);
+  sound().macros[m] = v;
+  contour.refresh();
+  soundChanged();
+}
+
 const knobs = new Map<keyof Macros, Knob>();
 for (const m of MACROS) {
-  const knob = new Knob(
-    m,
-    (v) => {
-      engine.setMacro(m, v);
-      sound().macros[m] = v;
-      contour.refresh();
-      persist();
-    },
-    { big: true, tip: MACRO_HELP[m] },
-  );
+  const knob = new Knob(m, (v) => setMacro(m, v), { big: true, tip: MACRO_HELP[m] });
   knob.el.dataset.macro = m;
   knobs.set(m, knob);
   $('#macros').append(knob.el);
@@ -124,18 +131,14 @@ function showKnobs(): void {
 }
 
 const deck = new Deck($('#deck'), sound().patch, (patch: Patch) => {
-  const s = sound();
-  s.patch = patch;
-  s.edited = true;
+  sound().patch = patch;
   engine.setPatch(patch);
-  showName();
-  showLoops();
-  persist();
+  soundChanged();
 });
 
 function loadSound(): void {
   const s = sound();
-  engine.load(s.patch, s.macros);
+  engine.load(s.patch, s.macros, seq.song.current);
   deck.set(s.patch, presetOf(s)?.patch ?? s.patch);
   showKnobs();
   showName();
@@ -560,11 +563,8 @@ void startMidi({
   },
   bend: (s) => engine.setBend(s),
   macro: (m, v) => {
-    engine.setMacro(m, v);
-    sound().macros[m] = v;
+    setMacro(m, v);
     knobs.get(m)?.set(v);
-    contour.refresh();
-    persist();
   },
   inputs: (names) => {
     midiNote.textContent = names.length ? `midi ${names.length === 1 ? names[0] : names.length}` : 'midi';

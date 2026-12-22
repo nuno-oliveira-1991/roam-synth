@@ -40,14 +40,14 @@ The list on the left holds eight loops, each with its own notes, length (1, 2 or
 The **roll** shows the current loop over the keyboard: each column sits above its dot, and time runs down in sixteenth notes. The line under it says which note and which bar, beat and step the pointer is on.
 
 - **draw** (`b`): click to add a note (dotted where it will go), drag down to make it longer. The next note takes the last length you drew. Click a note to remove it, drag it to move it, drag its lower edge to change its length. Shift-drag lassoes.
-- **lasso** (`v`): drag round notes to select them (shift adds). Drag one to move them all, drag a lower edge to lengthen them all, use the arrows to nudge, ⌫ or **delete** to remove, ⌘c ⌘v to copy them into another loop.
+- **lasso** (`v`): drag round notes to select them (shift adds). Drag one to move them all, drag a lower edge to lengthen them all, use the arrows to nudge, ⌫ or **delete** to remove, ⌘c ⌘v to copy them into another loop. A note pasted, dragged or nudged onto another note of the same pitch and step replaces it.
 - **erase** (`c`): click or drag over notes. A right-drag erases with any tool.
 
 **rec** records what you play into the loop that is sounding, on the nearest step, while it keeps going round (overdub). **undo** takes back the last change to the notes, a whole recorded take at once. **click** sounds a metronome; **bpm** sets the tempo.
 
 ## The knobs
 
-Drag up and down (shift for fine), scroll, or use the arrow keys. Hover to see the value. A double-click returns a knob to the sound's preset.
+Drag up and down (shift for fine), scroll, or use the arrow keys. Hover to see the value. A double-click returns a knob to the sound's preset. Notes already sounding follow the knobs too, except b oct, glide, attack and the filter envelope, which shape a note as it starts.
 
 The four big knobs are the macros:
 
@@ -68,7 +68,7 @@ Each loop's voices play with its own patch. The macros, the room and the echo ar
 
 ## Sounds
 
-22 factory presets in three kinds: keys, pads and textures. Search by name, filter by kind, star the ones you like (★), and **save as** to keep the current loop's sound as your own (under *mine*, with × to delete). A changed sound shows * after its name until you save it.
+22 factory presets in three kinds: keys, pads and textures. Search by name, filter by kind, star the ones you like (★), and **save as** to keep the current loop's sound as your own (under *mine*, with × to delete). A sound that differs from its preset, in a setting or a macro, shows * after its name until you save it or turn it back.
 
 Everything is kept in the browser (`localStorage`, key `roam:v1`; what was kept under `loam:v1`, the synth's old name, is read once): the loops with their sounds, stars, your presets, tempo, volume, octave and the view.
 
