@@ -1,3 +1,5 @@
+import { inScale } from '../scales.ts';
+
 export const SPAN = 37;
 
 export const isBlack = (note: number): boolean => [1, 3, 6, 8, 10].includes(((note % 12) + 12) % 12);
@@ -26,21 +28,25 @@ export interface KeyboardEvents {
 }
 
 export class Keyboard {
-  private readonly root: HTMLElement;
+  private readonly el: HTMLElement;
   private readonly events: KeyboardEvents;
   private low = 48;
+  private root = 0;
+  private scale = 'all notes';
   private keys = new Map<number, HTMLElement>();
   private held = new Map<number, number>();
   private lit = new Map<number, number>();
 
-  constructor(root: HTMLElement, events: KeyboardEvents) {
-    this.root = root;
+  constructor(el: HTMLElement, events: KeyboardEvents) {
+    this.el = el;
     this.events = events;
     this.wire();
   }
 
-  setRange(low: number): void {
+  setRange(low: number, root: number, scale: string): void {
     this.low = low;
+    this.root = root;
+    this.scale = scale;
     this.build();
   }
 
@@ -57,7 +63,7 @@ export class Keyboard {
   }
 
   private build(): void {
-    this.root.replaceChildren();
+    this.el.replaceChildren();
     this.keys.clear();
     const keys = layout(this.low);
     for (const { note, x, black } of keys) {
@@ -70,14 +76,15 @@ export class Keyboard {
       key.style.left = `${(x * 100).toFixed(3)}%`;
       key.style.width = `${(keys.white * 100).toFixed(3)}%`;
       key.classList.toggle('on', this.lit.has(note));
-      this.root.append(key);
+      key.classList.toggle('out', !inScale(note, this.root, this.scale));
+      this.el.append(key);
       this.keys.set(note, key);
     }
   }
 
   private noteAt(x: number, y: number): { note: number; velocity: number } | null {
     const el = document.elementFromPoint(x, y);
-    if (!(el instanceof HTMLElement) || !el.classList.contains('key') || !this.root.contains(el)) return null;
+    if (!(el instanceof HTMLElement) || !el.classList.contains('key') || !this.el.contains(el)) return null;
     const r = el.getBoundingClientRect();
     return { note: Number(el.dataset.note), velocity: 0.45 + 0.55 * Math.min(1, Math.max(0, (y - r.top) / r.height)) };
   }
@@ -102,17 +109,17 @@ export class Keyboard {
       this.held.delete(id);
       this.events.up(prev);
     };
-    this.root.addEventListener('pointerdown', (e) => {
+    this.el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
-      this.root.setPointerCapture(e.pointerId);
+      this.el.setPointerCapture(e.pointerId);
       press(e.pointerId, e.clientX, e.clientY);
     });
-    this.root.addEventListener('pointermove', (e) => {
+    this.el.addEventListener('pointermove', (e) => {
       if (this.held.has(e.pointerId)) press(e.pointerId, e.clientX, e.clientY);
     });
-    this.root.addEventListener('pointerup', (e) => lift(e.pointerId));
-    this.root.addEventListener('pointercancel', (e) => lift(e.pointerId));
-    this.root.addEventListener('lostpointercapture', (e) => lift(e.pointerId));
+    this.el.addEventListener('pointerup', (e) => lift(e.pointerId));
+    this.el.addEventListener('pointercancel', (e) => lift(e.pointerId));
+    this.el.addEventListener('lostpointercapture', (e) => lift(e.pointerId));
   }
 }

@@ -16,6 +16,7 @@ export interface KnobOptions {
   choices?: number;
   big?: boolean;
   tip?: string;
+  back?: string;
 }
 
 export class Knob {
@@ -43,7 +44,7 @@ export class Knob {
     this.el.setAttribute('aria-valuemin', '0');
     this.el.setAttribute('aria-valuemax', '100');
     this.el.dataset.knob = name;
-    this.el.title = `${options.tip ?? name} · drag, scroll or arrows${this.choices > 1 ? '' : ' · shift for fine'} · double-click: back to the preset`;
+    this.el.title = `${options.tip ?? name} · drag, scroll or arrows${this.choices > 1 ? '' : ' · shift for fine'} · double-click: ${options.back ?? 'back to the preset'}`;
     this.el.innerHTML = `
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <path class="track" d="${arc(-SWEEP, SWEEP, 42)}"/>

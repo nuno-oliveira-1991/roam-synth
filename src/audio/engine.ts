@@ -1,11 +1,19 @@
-import { BASE, clamp, type Macros, type Patch } from './patch.ts';
-import { Voice, type Wiring } from './voice.ts';
+import { clamp, type Macros, type Patch } from './patch.ts';
+import { ROOMS, Strip, type Shared } from './strip.ts';
+import { Voice } from './voice.ts';
 
-const MAX_VOICES = 24;
+const MAX_VOICES = 64;
+
+const RING_OUT = 14;
+
+const LIMIT = -2;
+
+const LIMIT_RATIO = 20;
 
 export interface Activity {
   note: number;
   amount: number;
+  group: number;
 }
 
 function noiseBuffer(ctx: BaseAudioContext, seconds: number): AudioBuffer {
@@ -40,206 +48,129 @@ function tanhCurve(): Float32Array<ArrayBuffer> {
   return curve;
 }
 
-function lfo(ctx: AudioContext, rate: number, target: AudioParam): { osc: OscillatorNode; depth: GainNode } {
-  const osc = ctx.createOscillator();
-  osc.frequency.value = rate;
-  const depth = ctx.createGain();
-  depth.gain.value = 0;
-  osc.connect(depth).connect(target);
-  osc.start();
-  return { osc, depth };
+const KNEE = 0.75;
+
+const REACH = 4;
+
+function ceilingCurve(): Float32Array<ArrayBuffer> {
+  const n = 8193;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const x = ((i / (n - 1)) * 2 - 1) * REACH;
+    const over = Math.abs(x) - KNEE;
+    curve[i] = over <= 0 ? x : Math.sign(x) * (KNEE + (0.98 - KNEE) * Math.tanh(over / (0.98 - KNEE)));
+  }
+  return curve;
 }
 
 export class Engine {
-  readonly ctx: AudioContext;
+  readonly ctx: BaseAudioContext;
   readonly analyser: AnalyserNode;
-  private patch: Patch = { ...BASE };
-  private macros: Macros = { tone: 0.5, space: 0.5, motion: 0.5, color: 0.5 };
+  readonly output: AudioNode;
   private voices: Voice[] = [];
+  private strips = new Map<number, Strip>();
+  private leaving: { strip: Strip; until: number }[] = [];
+  private sweeping: ReturnType<typeof setTimeout> | undefined;
   private sustainOn = false;
-  private reverbLength = 0;
-  private lastNote: number | null = null;
-  private group = 0;
-  private readonly wiring: Wiring;
-  private readonly vibrato: { osc: OscillatorNode; depth: GainNode };
-  private readonly drive: GainNode;
-  private readonly makeup: GainNode;
-  private readonly low: BiquadFilterNode;
-  private readonly high: BiquadFilterNode;
-  private readonly wow: ReturnType<typeof lfo>;
-  private readonly flutter: ReturnType<typeof lfo>;
-  private readonly sway: ReturnType<typeof lfo>;
-  private readonly chorusL: ReturnType<typeof lfo>;
-  private readonly chorusR: ReturnType<typeof lfo>;
-  private readonly chorusWet: GainNode;
-  private readonly filterLfo: ReturnType<typeof lfo>;
+  private focused = 0;
+  private readonly maxVoices: number;
+  private readonly shared: Shared;
   private readonly bend: ConstantSourceNode;
-  private readonly dry: GainNode;
-  private readonly revSend: GainNode;
-  private readonly convolver: ConvolverNode;
-  private readonly delSend: GainNode;
-  private readonly delayL: DelayNode;
-  private readonly delayR: DelayNode;
-  private readonly fbL: GainNode;
-  private readonly fbR: GainNode;
-  private readonly hiss: GainNode;
   private readonly volume: GainNode;
 
-  constructor() {
-    this.ctx = new AudioContext({ latencyHint: 'interactive' });
-    const ctx = this.ctx;
-    const bus = ctx.createGain();
-    this.drive = ctx.createGain();
-    const shaper = ctx.createWaveShaper();
-    shaper.curve = tanhCurve();
-    shaper.oversample = '2x';
-    this.makeup = ctx.createGain();
-    this.low = ctx.createBiquadFilter();
-    this.low.type = 'lowshelf';
-    this.low.frequency.value = 220;
-    this.high = ctx.createBiquadFilter();
-    this.high.type = 'highshelf';
-    this.high.frequency.value = 3200;
-    const tape = ctx.createDelay(0.05);
-    tape.delayTime.value = 0.006;
-    bus.connect(this.drive).connect(shaper).connect(this.makeup).connect(this.low).connect(this.high).connect(tape);
-    this.wow = lfo(ctx, 0.45, tape.delayTime);
-    this.flutter = lfo(ctx, 6.1, tape.delayTime);
-    this.sway = lfo(ctx, 0.11, tape.delayTime);
-
-    const pre = ctx.createGain();
-    tape.connect(pre);
-    this.chorusWet = ctx.createGain();
-    this.chorusWet.connect(pre);
-    const voice = (time: number, rate: number, pan: number) => {
-      const d = ctx.createDelay(0.05);
-      d.delayTime.value = time;
-      const p = ctx.createStereoPanner();
-      p.pan.value = pan;
-      tape.connect(d).connect(p).connect(this.chorusWet);
-      return lfo(ctx, rate, d.delayTime);
-    };
-    this.chorusL = voice(0.014, 0.33, -0.7);
-    this.chorusR = voice(0.019, 0.27, 0.7);
-
+  constructor(ctx: BaseAudioContext = new AudioContext({ latencyHint: 'interactive' }), maxVoices = MAX_VOICES) {
+    this.ctx = ctx;
+    this.maxVoices = maxVoices;
     const master = ctx.createGain();
-    this.dry = ctx.createGain();
-    pre.connect(this.dry).connect(master);
-
-    this.revSend = ctx.createGain();
-    this.convolver = ctx.createConvolver();
-    const revOut = ctx.createGain();
-    revOut.gain.value = 0.8;
-    pre.connect(this.revSend).connect(this.convolver).connect(revOut).connect(master);
-
-    this.delSend = ctx.createGain();
-    this.delayL = ctx.createDelay(2);
-    this.delayR = ctx.createDelay(2);
-    this.fbL = ctx.createGain();
-    this.fbR = ctx.createGain();
-    const damp = ctx.createBiquadFilter();
-    damp.type = 'lowpass';
-    damp.frequency.value = 3200;
-    const delOut = ctx.createGain();
-    const panL = ctx.createStereoPanner();
-    panL.pan.value = -0.6;
-    const panR = ctx.createStereoPanner();
-    panR.pan.value = 0.6;
-    pre.connect(this.delSend).connect(this.delayL);
-    this.delayL.connect(panL).connect(delOut);
-    this.delayL.connect(this.fbL).connect(this.delayR);
-    this.delayR.connect(panR).connect(delOut);
-    this.delayR.connect(this.fbR).connect(damp).connect(this.delayL);
-    delOut.connect(master);
-    delOut.connect(this.revSend);
-
+    const rooms = new Map<number, AudioNode>();
+    const room = (i: number): AudioNode => {
+      const open = rooms.get(i);
+      if (open) return open;
+      const made = ctx.createConvolver();
+      made.buffer = impulse(ctx, ROOMS[i] ?? ROOMS[0]);
+      const out = ctx.createGain();
+      out.gain.value = 0.8;
+      made.connect(out).connect(master);
+      rooms.set(i, made);
+      return made;
+    };
     const noise = noiseBuffer(ctx, 3);
-    const hissSrc = ctx.createBufferSource();
-    hissSrc.buffer = noise;
-    hissSrc.loop = true;
-    const hissTone = ctx.createBiquadFilter();
-    hissTone.type = 'bandpass';
-    hissTone.frequency.value = 5200;
-    hissTone.Q.value = 0.6;
-    this.hiss = ctx.createGain();
-    this.hiss.gain.value = 0;
-    hissSrc.connect(hissTone).connect(this.hiss).connect(master);
-    hissSrc.start();
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = noise;
+    hiss.loop = true;
+    hiss.start();
+    this.bend = ctx.createConstantSource();
+    this.bend.offset.value = 0;
+    this.bend.start();
+    this.shared = { ctx, out: master, room, bend: this.bend, hiss, noise, curve: tanhCurve() };
 
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 3;
     comp.attack.value = 0.01;
     comp.release.value = 0.25;
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = LIMIT;
+    limit.knee.value = 0;
+    limit.ratio.value = LIMIT_RATIO;
+    limit.attack.value = 0.001;
+    limit.release.value = 0.12;
+    const trim = ctx.createGain();
+    trim.gain.value = 10 ** ((0.6 * LIMIT * (1 - 1 / LIMIT_RATIO)) / 20) / REACH;
+    const ceiling = ctx.createWaveShaper();
+    ceiling.curve = ceilingCurve();
     this.volume = ctx.createGain();
     this.volume.gain.value = 0.8;
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.8;
-    master.connect(comp).connect(this.volume).connect(this.analyser).connect(ctx.destination);
-
-    this.bend = ctx.createConstantSource();
-    this.bend.offset.value = 0;
-    this.bend.start();
-    const pitch = ctx.createGain();
-    this.bend.connect(pitch);
-    this.vibrato = { osc: ctx.createOscillator(), depth: ctx.createGain() };
-    this.vibrato.osc.frequency.value = 5;
-    this.vibrato.depth.gain.value = 0;
-    this.vibrato.osc.connect(this.vibrato.depth).connect(pitch);
-    this.vibrato.osc.start();
-    const filterLfoTarget = ctx.createGain();
-    this.filterLfo = { osc: ctx.createOscillator(), depth: filterLfoTarget };
-    this.filterLfo.osc.frequency.value = 0.2;
-    this.filterLfo.osc.connect(filterLfoTarget);
-    this.filterLfo.osc.start();
-
-    this.wiring = { out: bus, bend: pitch, filterLfo: filterLfoTarget, noise };
-    this.setPatch(this.patch);
+    master.connect(comp).connect(limit).connect(trim).connect(ceiling).connect(this.volume).connect(this.analyser).connect(ctx.destination);
+    this.output = ceiling;
   }
 
   async resume(): Promise<void> {
-    if (this.ctx.state !== 'running') await this.ctx.resume();
+    if (this.ctx instanceof AudioContext && this.ctx.state !== 'running') await this.ctx.resume();
   }
 
   get awake(): boolean {
     return this.ctx.state === 'running';
   }
 
+  strip(group: number): Strip {
+    let strip = this.strips.get(group);
+    if (!strip) {
+      strip = new Strip(group, this.shared);
+      this.strips.set(group, strip);
+    }
+    return strip;
+  }
+
   getPatch(): Patch {
-    return { ...this.patch };
+    return { ...this.strip(this.focused).patch };
   }
 
   getMacros(): Macros {
-    return { ...this.macros };
+    return { ...this.strip(this.focused).macros };
   }
 
-  load(patch: Patch, macros: Macros, group = this.group): void {
-    this.macros = { ...macros };
-    this.group = group;
-    this.setPatch(patch);
+  focus(group: number): void {
+    this.focused = group;
+  }
+
+  load(patch: Patch, macros: Macros, group = this.focused): void {
+    const strip = this.strip(group);
+    strip.macros = { ...macros };
+    this.use(strip, patch);
   }
 
   setPatch(patch: Patch): void {
-    this.patch = { ...patch };
-    const now = this.ctx.currentTime;
-    for (const v of this.voices) if (v.group === this.group) v.use(this.patch, now);
-    this.delayL.delayTime.setTargetAtTime(patch.delay, now, 0.05);
-    this.delayR.delayTime.setTargetAtTime(patch.delay, now, 0.05);
-    this.fbL.gain.setTargetAtTime(patch.feedback, now, 0.05);
-    this.fbR.gain.setTargetAtTime(patch.feedback, now, 0.05);
-    this.vibrato.osc.frequency.setTargetAtTime(patch.vibRate, now, 0.05);
-    this.vibrato.depth.gain.setTargetAtTime(patch.vibDepth, now, 0.05);
-    if (Math.abs(patch.reverb - this.reverbLength) > 0.05) {
-      this.reverbLength = patch.reverb;
-      this.convolver.buffer = impulse(this.ctx, patch.reverb);
-    }
-    this.applyMacros();
+    this.use(this.strip(this.focused), patch);
   }
 
   setMacro(name: keyof Macros, value: number): void {
-    this.macros[name] = clamp(value, 0, 1);
-    this.applyMacros();
+    const strip = this.strip(this.focused);
+    strip.setMacros({ ...strip.macros, [name]: clamp(value, 0, 1) });
+    this.refresh(strip);
   }
 
   setVolume(value: number): void {
@@ -248,12 +179,13 @@ export class Engine {
 
   noteOn(note: number, velocity = 0.8): void {
     const now = this.ctx.currentTime;
+    const strip = this.strip(this.focused);
     for (const v of this.voices) if (v.note === note && !v.seq && v.released === null) v.release(now);
-    this.add(note, velocity, now + 0.002, false, this.patch, this.group);
+    this.add(note, velocity, now + 0.002, false, strip.patch, strip);
   }
 
-  playAt(note: number, velocity: number, start: number, end: number, patch: Patch = this.patch, group = this.group): void {
-    const voice = this.add(note, velocity, start, true, patch, group);
+  playAt(note: number, velocity: number, start: number, end: number, patch: Patch, group: number): void {
+    const voice = this.add(note, velocity, start, true, patch, this.strip(group));
     voice.release(Math.max(start + 0.01, end));
   }
 
@@ -267,6 +199,15 @@ export class Engine {
     this.updateHiss();
   }
 
+  leave(at: number): void {
+    for (const v of this.voices) if (v.seq) v.release(at, true);
+    const ringing = new Set(this.voices.map((v) => v.strip));
+    for (const strip of this.strips.values()) this.leaving.push({ strip, until: (ringing.has(strip) ? at : strip.lastSound) + RING_OUT });
+    this.strips = new Map();
+    this.updateHiss();
+    this.sweep();
+  }
+
   click(time: number, accent: boolean): void {
     const o = this.ctx.createOscillator();
     o.frequency.value = accent ? 1760 : 1320;
@@ -278,27 +219,6 @@ export class Engine {
     o.start(time);
     o.stop(time + 0.05);
     o.onended = () => g.disconnect();
-  }
-
-  private add(note: number, velocity: number, time: number, seq: boolean, patch: Patch, group: number): Voice {
-    const now = this.ctx.currentTime;
-    if (this.voices.length >= MAX_VOICES) {
-      const oldest = this.voices.find((v) => !v.held(now)) ?? this.voices.find((v) => v.start <= now) ?? this.voices[0];
-      if (oldest) {
-        oldest.kill(now);
-        this.voices = this.voices.filter((v) => v !== oldest);
-      }
-    }
-    const voice = new Voice(this.ctx, this.wiring, patch, group, note, clamp(velocity, 0, 1), this.macros.color, this.toneMult(), time, this.lastNote);
-    voice.seq = seq;
-    this.lastNote = note;
-    voice.whenDone(() => {
-      this.voices = this.voices.filter((v) => v !== voice);
-      this.updateHiss();
-    });
-    this.voices.push(voice);
-    this.updateHiss();
-    return voice;
   }
 
   noteOff(note: number): void {
@@ -332,48 +252,62 @@ export class Engine {
 
   activity(): Activity[] {
     const now = this.ctx.currentTime;
-    return this.voices.filter((v) => v.start <= now).map((v) => ({ note: v.note, amount: v.envelope(now) }));
+    return this.voices.filter((v) => v.start <= now).map((v) => ({ note: v.note, amount: v.envelope(now), group: v.strip.index }));
   }
 
   get sounding(): number {
     return this.voices.length;
   }
 
-  private toneMult(): number {
-    return 2 ** ((this.macros.tone - 0.5) * 4);
+  private add(note: number, velocity: number, time: number, seq: boolean, patch: Patch, strip: Strip): Voice {
+    const now = this.ctx.currentTime;
+    if (this.voices.length >= this.maxVoices) {
+      const oldest = this.voices.find((v) => !v.held(now)) ?? this.voices.find((v) => v.start <= now) ?? this.voices[0];
+      if (oldest) {
+        oldest.kill(now);
+        this.voices = this.voices.filter((v) => v !== oldest);
+      }
+    }
+    const voice = new Voice(this.ctx, strip, seq, patch, note, clamp(velocity, 0, 1), time, seq ? strip.lastSeq : strip.lastLive);
+    if (seq) strip.lastSeq = note;
+    else strip.lastLive = note;
+    voice.whenDone(() => {
+      strip.lastSound = this.ctx.currentTime;
+      this.voices = this.voices.filter((v) => v !== voice);
+      this.updateHiss();
+    });
+    this.voices.push(voice);
+    this.updateHiss();
+    return voice;
   }
 
-  private applyMacros(): void {
-    const { tone, space, motion, color } = this.macros;
+  private use(strip: Strip, patch: Patch): void {
+    strip.setPatch(patch);
     const now = this.ctx.currentTime;
-    const to = (p: AudioParam, v: number) => p.setTargetAtTime(v, now, 0.04);
-    const mult = this.toneMult();
-    for (const v of this.voices) v.refresh(color, mult, now);
-    to(this.low.gain, (0.5 - tone) * 6);
-    to(this.high.gain, (tone - 0.5) * 10);
+    for (const v of this.voices) if (v.strip === strip) v.use(strip.patch, now);
+    this.refresh(strip);
+  }
 
-    to(this.dry.gain, 1 - space * 0.3);
-    to(this.revSend.gain, space ** 1.2 * 0.9);
-    to(this.delSend.gain, space ** 1.5 * 0.35);
+  private refresh(strip: Strip): void {
+    const now = this.ctx.currentTime;
+    for (const v of this.voices) if (v.strip === strip) v.refresh(now);
+  }
 
-    to(this.wow.depth.gain, motion * 0.0022);
-    to(this.flutter.depth.gain, motion * 0.00025);
-    to(this.sway.depth.gain, motion * 0.0018);
-    to(this.chorusL.depth.gain, 0.0006 + motion * 0.0025);
-    to(this.chorusR.depth.gain, 0.0006 + motion * 0.0025);
-    to(this.chorusWet.gain, 0.15 + motion * 0.45);
-    to(this.filterLfo.osc.frequency, 0.08 + motion * 0.35);
-    to(this.filterLfo.depth.gain, motion * 600);
-
-    const drive = 1 + color ** 1.5 * 7;
-    to(this.drive.gain, drive);
-    to(this.makeup.gain, 1 / (1 + (drive - 1) * 0.3));
-    this.updateHiss();
+  private sweep(): void {
+    const now = this.ctx.currentTime;
+    clearTimeout(this.sweeping);
+    this.leaving = this.leaving.filter(({ strip, until }) => {
+      if (now < until || this.voices.some((v) => v.strip === strip)) return true;
+      strip.close();
+      return false;
+    });
+    if (this.leaving.length) this.sweeping = setTimeout(() => this.sweep(), 4000);
   }
 
   private updateHiss(): void {
     const now = this.ctx.currentTime;
-    const on = this.voices.some((v) => v.held(now)) ? 1 : 0;
-    this.hiss.gain.setTargetAtTime(on * this.macros.color * 0.012, now, on ? 0.05 : 0.6);
+    const held = new Set(this.voices.filter((v) => v.held(now)).map((v) => v.strip));
+    for (const strip of this.strips.values()) strip.setHiss(held.has(strip));
+    for (const { strip } of this.leaving) strip.setHiss(held.has(strip));
   }
 }

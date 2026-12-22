@@ -1,42 +1,40 @@
 import './styles.css';
+import { Atlas, songOf, untitled } from './atlas.ts';
+import { bounce, audibleLoops } from './audio/bounce.ts';
 import { Engine } from './audio/engine.ts';
 import { MACRO_HELP, MACROS, sameSound, type Macros, type Patch, type Preset } from './audio/patch.ts';
 import { FACTORY } from './audio/presets.ts';
+import { Tape } from './audio/tape.ts';
+import { download } from './audio/wav.ts';
 import { startMidi } from './midi.ts';
-import { BAR_CHOICES, LOOP_COUNT, Sequencer, stepsOf, type SeqNote, type Sound } from './sequencer.ts';
-import { load, save, type Saved, type View } from './store.ts';
+import { soundOf, type Place } from './places.ts';
+import { SCALES, snap } from './scales.ts';
+import { BAR_CHOICES, has, MIX, ROUTE_CHOICES, Sequencer, youAt, type Mix, type SeqNote, type Song, type Sound } from './sequencer.ts';
+import { cleanPlace, load, save, type Saved, type Side, type View } from './store.ts';
 import { Browser } from './ui/browser.ts';
-import { Contour } from './ui/contour.ts';
 import { Deck } from './ui/deck.ts';
-import { Keyboard, noteName } from './ui/keyboard.ts';
+import { $, button } from './ui/dom.ts';
+import { Keyboard, noteName, SPAN } from './ui/keyboard.ts';
 import { Knob } from './ui/knob.ts';
+import { LoopList } from './ui/loops.ts';
+import { TravelMap, type MapTool } from './ui/map.ts';
+import { PlaceList } from './ui/places.ts';
 import { Roll, type Tool } from './ui/roll.ts';
+import { hear, type Spot } from './walk.ts';
 
 declare global {
   interface Window {
-    roam: { engine: Engine; seq: Sequencer; roll: Roll; state: Saved; sound: () => Sound };
+    roam: { engine: Engine; seq: Sequencer; roll: Roll; state: Saved; atlas: Atlas; tape: Tape; sound: () => Sound; you: () => Spot };
   }
 }
 
 const CODES = ['KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY', 'KeyH', 'KeyU', 'KeyJ', 'KeyK', 'KeyO', 'KeyL', 'KeyP', 'Semicolon'];
 
-function $<T extends HTMLElement = HTMLElement>(sel: string): T {
-  const el = document.querySelector<T>(sel);
-  if (!el) throw new Error(`missing ${sel}`);
-  return el;
-}
-
-function button(text: string, cls: string, title: string): HTMLButtonElement {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = cls;
-  b.textContent = text;
-  b.title = title;
-  return b;
-}
-
-const engine = new Engine();
+const audio = new AudioContext({ latencyHint: 'interactive' });
+const engine = new Engine(audio);
+const tape = new Tape(audio, engine.output);
 const state = load();
+const atlas = new Atlas(state);
 let userPresets: Preset[] = state.user;
 const all = (): Preset[] => [...FACTORY, ...userPresets];
 engine.setVolume(state.volume);
@@ -44,8 +42,16 @@ engine.setVolume(state.volume);
 let saveTimer = 0;
 function persist(): void {
   clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => save({ ...state, user: userPresets }), 200);
+  saveTimer = window.setTimeout(() => {
+    atlas.hold(seq.song);
+    showPlace();
+    save({ ...state, user: userPresets });
+  }, 200);
 }
+window.addEventListener('pagehide', () => {
+  atlas.hold(seq.song);
+  save({ ...state, user: userPresets });
+});
 
 const seqTimers = new Set<number>();
 const seqLit = new Map<number, number>();
@@ -64,27 +70,65 @@ const seq = new Sequencer(state.song, {
   now: () => engine.ctx.currentTime,
   play: (note, velocity, start, end, sound, loop) => {
     engine.playAt(note, velocity, start, end, sound.patch, loop);
+    let lit = false;
     at(start, () => {
+      if (loop !== seq.song.current) return;
+      lit = true;
       seqLit.set(note, (seqLit.get(note) ?? 0) + 1);
       keyboard.light(note, true);
     });
     at(end, () => {
       const n = seqLit.get(note) ?? 0;
-      if (n <= 0) return;
+      if (!lit || n <= 0) return;
       if (n === 1) seqLit.delete(note);
       else seqLit.set(note, n - 1);
       keyboard.light(note, false);
     });
   },
   click: (time, accent) => engine.click(time, accent),
+  step: (time, step) => {
+    if (seq.song.roam) listen(strolling() ? seq.song.you : youAt(seq.song, step), time, seq.stepTime);
+  },
+  onward: (bars) => atlas.onward(bars),
+  arrive: (left, time) => arrive(left, time),
   stopAll: () => {
     engine.stopSequenced();
-    for (const id of seqTimers) clearTimeout(id);
-    seqTimers.clear();
-    for (const [note, n] of seqLit) for (let i = 0; i < n; i++) keyboard.light(note, false);
-    seqLit.clear();
+    darken();
   },
 });
+
+function darken(): void {
+  for (const id of seqTimers) clearTimeout(id);
+  seqTimers.clear();
+  for (const [note, n] of seqLit) for (let i = 0; i < n; i++) keyboard.light(note, false);
+  seqLit.clear();
+}
+
+const walkKeys = new Set<string>();
+const strolling = (): boolean => travelMap.walking || walkKeys.size > 0;
+
+function you(): Spot {
+  const { song } = seq;
+  const clock = seq.clock();
+  return clock === null || strolling() ? song.you : youAt(song, clock);
+}
+
+function listen(from: Spot, time: number, smooth: number): void {
+  seq.song.loops.forEach((loop, i) => {
+    const { near, pan } = seq.song.roam ? hear(from, loop.spot) : { near: 1, pan: 0 };
+    engine.strip(i).hear(near, pan, time, smooth);
+  });
+}
+
+const listenNow = (): void => listen(you(), engine.ctx.currentTime, 0.08);
+
+function tuneStrips(): void {
+  seq.song.loops.forEach((loop, i) => {
+    engine.load(loop.sound.patch, loop.sound.macros, i);
+    engine.strip(i).mix(loop.level, loop.pan);
+  });
+  listenNow();
+}
 
 const sound = (): Sound => seq.loop.sound;
 const presetOf = (s: Sound): Preset | undefined => all().find((p) => p.id === s.presetId);
@@ -109,7 +153,7 @@ function soundChanged(): void {
 function setMacro(m: keyof Macros, v: number): void {
   engine.setMacro(m, v);
   sound().macros[m] = v;
-  contour.refresh();
+  travelMap.refresh();
   soundChanged();
 }
 
@@ -130,6 +174,37 @@ function showKnobs(): void {
   }
 }
 
+const percent = (v: number): string => String(Math.round(v * 100));
+const mixKnobs: { key: keyof Mix; knob: Knob; pos: (v: number) => number }[] = [];
+function mixKnob(key: keyof Mix, tip: string, wide = false): void {
+  const pos = (v: number) => (wide ? (v + 1) / 2 : v);
+  const value = (p: number) => (wide ? Math.round((p * 2 - 1) * 100) / 100 : p);
+  const side = (v: number) => (v === 0 ? 'mid' : `${percent(Math.abs(v))}${v < 0 ? 'l' : 'r'}`);
+  const knob = new Knob(key, (p) => setMix(seq.song.current, key, value(p)), { tip, back: 'back to where it starts', format: (p) => (wide ? side(value(p)) : percent(p)) });
+  knob.el.dataset.mix = key;
+  knob.setHome(pos(MIX[key]));
+  mixKnobs.push({ key, knob, pos });
+  $('#mix').append(knob.el);
+}
+mixKnob('level', 'level · loudness of the current loop · 70 is as it is played');
+mixKnob('pan', 'pan · the current loop to the left or the right', true);
+mixKnob('chance', 'chance · how likely each note of the loop is to play, for loops that are never quite the same');
+mixKnob('wander', 'wander · how often a note strays to a neighbour in the scale, or an octave away');
+
+function showMix(): void {
+  for (const { key, knob, pos } of mixKnobs) knob.set(pos(seq.loop[key]));
+}
+
+function setMix(i: number, key: keyof Mix, v: number): void {
+  const loop = seq.song.loops[i];
+  if (!loop) return;
+  loop[key] = v;
+  engine.strip(i).mix(loop.level, loop.pan);
+  if (i === seq.song.current) showMix();
+  showLoops();
+  persist();
+}
+
 const deck = new Deck($('#deck'), sound().patch, (patch: Patch) => {
   sound().patch = patch;
   engine.setPatch(patch);
@@ -138,12 +213,14 @@ const deck = new Deck($('#deck'), sound().patch, (patch: Patch) => {
 
 function loadSound(): void {
   const s = sound();
-  engine.load(s.patch, s.macros, seq.song.current);
+  engine.focus(seq.song.current);
+  engine.load(s.patch, s.macros);
   deck.set(s.patch, presetOf(s)?.patch ?? s.patch);
   showKnobs();
+  showMix();
   showName();
   refreshBrowser();
-  contour.refresh();
+  travelMap.refresh();
 }
 
 const browser = new Browser($('#browser'), {
@@ -178,7 +255,7 @@ function refreshBrowser(): void {
 }
 
 function choose(p: Preset): void {
-  seq.loop.sound = { presetId: p.id, name: p.name, patch: { ...p.patch }, macros: { ...p.macros }, edited: false };
+  seq.loop.sound = soundOf(p);
   loadSound();
   showLoops();
   persist();
@@ -193,13 +270,42 @@ function step(by: number): void {
 
 const levelBuf = new Float32Array(new ArrayBuffer(engine.analyser.fftSize * 4));
 let level = 0;
-const contour = new Contour($<HTMLCanvasElement>('#contour'), () => {
+function readLevel(): number {
   engine.analyser.getFloatTimeDomainData(levelBuf);
   let sum = 0;
   for (const s of levelBuf) sum += s * s;
-  const rms = Math.sqrt(sum / levelBuf.length);
-  level += (Math.min(1, rms * 4) - level) * 0.15;
-  return { macros: sound().macros, level, notes: engine.activity() };
+  level += (Math.min(1, Math.sqrt(sum / levelBuf.length) * 4) - level) * 0.15;
+  return level;
+}
+
+const travelMap = new TravelMap($<HTMLCanvasElement>('#contour'), {
+  song: () => seq.song,
+  you,
+  macros: () => sound().macros,
+  level: readLevel,
+  activity: () => engine.activity(),
+  sounds: (i) => seq.sounds(i),
+  pick: (i) => pickLoop(i),
+  turn: (i) => turnLoop(i),
+  moved: () => {
+    listenNow();
+    persist();
+  },
+  walk: (to) => {
+    seq.song.you = to;
+    setRoam(true);
+  },
+  arrived: () => {
+    listenNow();
+    persist();
+  },
+  route: (route) => {
+    seq.song.route = route;
+    const start = route[0];
+    if (start && !seq.playing) seq.song.you = { ...start };
+    setRoam(true);
+    showMapTools();
+  },
 });
 
 const keyboard = new Keyboard($('#keyboard'), {
@@ -212,6 +318,7 @@ const where = $('#where');
 const roll = new Roll($<HTMLCanvasElement>('#roll'), {
   before: () => seq.remember(),
   changed: () => {
+    if (!seq.loop.notes.length) seq.loop.on = true;
     roll.draw();
     showLoops();
     persist();
@@ -230,16 +337,24 @@ const roll = new Roll($<HTMLCanvasElement>('#roll'), {
   },
 });
 
-function play(note: number, velocity: number): void {
+const sources = new Map<number, number>();
+function play(from: number, velocity: number): void {
   void wake();
+  if (sources.has(from)) stop(from);
+  const note = Math.min(127, Math.max(0, snap(from, seq.song.root, seq.song.scale)));
+  sources.set(from, note);
   engine.noteOn(note, velocity);
   keyboard.light(note, true);
   seq.noteOn(note, velocity);
 }
 
-function stop(note: number): void {
-  engine.noteOff(note);
+function stop(from: number): void {
+  const note = sources.get(from);
+  if (note === undefined) return;
+  sources.delete(from);
   keyboard.light(note, false);
+  if ([...sources.values()].includes(note)) return;
+  engine.noteOff(note);
   const before = seq.loop.notes.length;
   seq.noteOff(note);
   if (seq.loop.notes.length !== before || seq.recording) {
@@ -249,9 +364,35 @@ function stop(note: number): void {
   }
 }
 
+const rootSelect = $<HTMLSelectElement>('#root');
+const scaleSelect = $<HTMLSelectElement>('#scale');
+const option = (value: string, text: string): HTMLOptionElement => new Option(text, value);
+rootSelect.append(...Array.from({ length: 12 }, (_, i) => option(String(i), noteName(i).slice(0, -2))));
+scaleSelect.append(...SCALES.map((s) => option(s.id, s.id)));
+for (const select of [rootSelect, scaleSelect]) {
+  select.addEventListener('change', () => {
+    seq.song.root = Number(rootSelect.value);
+    seq.song.scale = scaleSelect.value;
+    showRange();
+    persist();
+    select.blur();
+  });
+}
+
 const octave = $('#octave');
+function bringIntoView(): void {
+  const notes = seq.loop.notes.map((n) => n.note);
+  if (!notes.length || notes.some((n) => n >= state.low && n < state.low + SPAN)) return;
+  state.low = Math.min(72, Math.max(24, Math.floor(Math.min(...notes) / 12) * 12));
+}
+
 function showRange(): void {
-  keyboard.setRange(state.low);
+  const { root, scale } = seq.song;
+  keyboard.setRange(state.low, root, scale);
+  roll.setScale(root, scale);
+  rootSelect.value = String(root);
+  scaleSelect.value = scale;
+  scaleSelect.title = `scale: what you play and draw is moved to its nearest note · ${scale}: ${SCALES.find((s) => s.id === scale)?.help ?? ''}`;
   octave.textContent = noteName(state.low);
   roll.set(seq.loop, state.low);
 }
@@ -286,7 +427,7 @@ const bpm = $<HTMLInputElement>('#bpm');
 
 function showTransport(): void {
   playBtn.textContent = seq.playing ? '■' : '▶';
-  playBtn.title = seq.playing ? 'stop · space' : 'play the current loop from the top · space';
+  playBtn.title = seq.playing ? 'stop · space' : 'play the loops that are on from the top · space';
   playBtn.classList.toggle('active', seq.playing);
   recBtn.classList.toggle('active', seq.recording);
   recBtn.classList.toggle('armed', seq.recording && seq.playing);
@@ -330,26 +471,33 @@ bpm.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === 'Escape') bpm.blur();
 });
 
-const loopList = $('#loop-list');
-const loopRows = Array.from({ length: LOOP_COUNT }, (_, i) => {
-  const li = document.createElement('li');
-  li.className = 'loop';
-  li.dataset.loop = String(i);
-  const pick = button('', 'loop-pick', '');
-  pick.innerHTML = `<span class="loop-n">${i + 1}</span><span class="loop-sound"></span><span class="loop-info"></span>`;
-  pick.addEventListener('click', () => pickLoop(i));
-  const remove = button('×', 'loop-remove', `remove loop ${i + 1}: its notes go and it is one bar again; its sound stays · undo brings it back`);
-  remove.addEventListener('click', () => {
+function afterNotes(): void {
+  roll.set(seq.loop, state.low);
+  showLoops();
+  persist();
+}
+
+function turnLoop(i: number): void {
+  seq.turn(i);
+  showLoops();
+  persist();
+}
+
+function onlyLoop(i: number): void {
+  seq.only(i);
+  showLoops();
+  persist();
+}
+
+const loopList = new LoopList($('#loop-list'), {
+  pick: (i) => pickLoop(i),
+  turn: turnLoop,
+  only: onlyLoop,
+  remove: (i) => {
     seq.remove(i);
-    roll.set(seq.loop, state.low);
-    showLoops();
-    persist();
-  });
-  const progress = document.createElement('i');
-  progress.className = 'progress';
-  li.append(pick, remove, progress);
-  loopList.append(li);
-  return { li, pick, remove, progress };
+    afterNotes();
+  },
+  level: (i, v) => setMix(i, 'level', v),
 });
 
 const barsSeg = $('#bars');
@@ -370,44 +518,41 @@ const barButtons = BAR_CHOICES.map((n) => {
 const chainBtn = $<HTMLButtonElement>('#chain');
 
 function showLoops(): void {
-  loopRows.forEach(({ li, pick, remove }, i) => {
-    const loop = seq.song.loops[i];
-    if (!loop) return;
-    const count = loop.notes.length;
-    li.classList.toggle('current', i === seq.song.current);
-    li.classList.toggle('has', count > 0);
-    li.classList.toggle('queued', i === seq.queued);
-    const soundEl = pick.querySelector('.loop-sound');
-    const info = pick.querySelector('.loop-info');
-    if (soundEl) soundEl.textContent = `${loop.sound.name}${loop.sound.edited ? '*' : ''}`;
-    if (info) info.textContent = count ? `${loop.bars}b` : '';
-    const what = count ? `${count} note${count > 1 ? 's' : ''} over ${loop.bars} bar${loop.bars > 1 ? 's' : ''}` : 'empty';
-    pick.title = `loop ${i + 1} · ${loop.sound.name} · ${what} · ${seq.playing ? 'click: play it when the playing loop comes round' : 'click: edit it and play it'} · ${i + 1}`;
-    remove.disabled = !count && loop.bars === 1;
-  });
+  loopList.show(seq);
   for (const b of barButtons) b.classList.toggle('active', Number(b.dataset.bars) === seq.loop.bars);
   chainBtn.classList.toggle('active', seq.song.chain);
+  travelMap.refresh();
 }
 
 function pickLoop(i: number): void {
   const before = seq.song.current;
   seq.select(i);
-  if (seq.song.current !== before) {
-    roll.set(seq.loop, state.low);
-    loadSound();
-  }
+  if (seq.song.current !== before) showCurrent();
   showLoops();
   persist();
 }
 
+function showCurrent(): void {
+  bringIntoView();
+  showRange();
+  loadSound();
+}
+
 chainBtn.addEventListener('click', () => {
-  seq.song.chain = !seq.song.chain;
+  seq.setChain(!seq.song.chain);
   showLoops();
   persist();
 });
 $('#dup').addEventListener('click', () => {
   const before = seq.song.current;
-  if (seq.duplicate() === null) return;
+  const copy = seq.duplicate();
+  if (copy === null) return;
+  const made = seq.song.loops[copy];
+  if (made) {
+    engine.load(made.sound.patch, made.sound.macros, copy);
+    engine.strip(copy).mix(made.level, made.pan);
+    listenNow();
+  }
   if (seq.song.current !== before) {
     roll.set(seq.loop, state.low);
     loadSound();
@@ -434,6 +579,255 @@ toolSeg.addEventListener('click', (e) => {
   if (t === 'draw' || t === 'lasso' || t === 'erase') setTool(t);
 });
 
+const mapToolSeg = $('#map-tool');
+function setMapTool(t: MapTool): void {
+  travelMap.setTool(t);
+  for (const b of mapToolSeg.querySelectorAll<HTMLElement>('[data-tool]')) b.classList.toggle('active', b.dataset.tool === t);
+}
+mapToolSeg.addEventListener('click', (e) => {
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]')?.dataset.tool;
+  if (t === 'walk' || t === 'route') setMapTool(t);
+});
+
+const roamBtn = $<HTMLButtonElement>('#roam');
+const routeClear = $<HTMLButtonElement>('#route-clear');
+const routeButtons = ROUTE_CHOICES.map((n) => {
+  const b = button(String(n), 'btn', `one round of the route takes ${n} bars`);
+  b.addEventListener('click', () => {
+    seq.song.routeBars = n;
+    showMapTools();
+    persist();
+  });
+  $('#route-bars').append(b);
+  return { b, n };
+});
+
+function showMapTools(): void {
+  roamBtn.classList.toggle('active', seq.song.roam);
+  for (const { b, n } of routeButtons) b.classList.toggle('active', n === seq.song.routeBars);
+  routeClear.disabled = seq.song.route.length < 2;
+  travelMap.refresh();
+}
+
+function setRoam(on: boolean): void {
+  seq.song.roam = on;
+  listenNow();
+  showMapTools();
+  persist();
+}
+roamBtn.addEventListener('click', () => setRoam(!seq.song.roam));
+routeClear.addEventListener('click', () => {
+  seq.song.you = { ...you() };
+  seq.song.route = [];
+  showMapTools();
+  persist();
+});
+
+const placeName = $('#place-name');
+const travelBtn = $<HTMLButtonElement>('#travel');
+const renameBtn = $<HTMLButtonElement>('#place-rename');
+const placeList = new PlaceList($('#place-list'), $('#trip-list'), {
+  go: (p) => go(p),
+  add: (p) => {
+    atlas.addStop(p.id);
+    showPlace();
+    persist();
+  },
+  remove: (p) => {
+    if (atlas.remove(p.id)) go(untitled());
+    showPlace();
+    persist();
+  },
+  bars: (i) => {
+    atlas.longer(i);
+    showPlace();
+    persist();
+  },
+  drop: (i) => {
+    atlas.dropStop(i);
+    showPlace();
+    persist();
+  },
+  visit: (i) => setOut(i),
+});
+
+function showPlace(): void {
+  const edited = atlas.edited(seq.song);
+  placeName.textContent = atlas.heading ? `${atlas.name} → ${atlas.heading.name}` : atlas.name;
+  placeName.classList.toggle('edited', edited);
+  placeName.title = `you are at ${atlas.name}${atlas.mine ? ' · changes are kept as you make them' : edited ? ' · changed: it is kept under a new name when you leave' : ''}`;
+  renameBtn.disabled = !atlas.mine;
+  travelBtn.classList.toggle('active', atlas.travelling);
+  travelBtn.disabled = !state.trip.length;
+  travelBtn.title = atlas.travelling ? 'end the trip and stay here' : 'set out on the trip: play each place for its bars, then travel on, round and round';
+  placeList.update({ places: atlas.all(), current: state.placeId, heading: atlas.heading?.id ?? null, trip: state.trip, at: atlas.travelling ? atlas.stop : null });
+}
+
+function go(place: Place): void {
+  if (atlas.travelling) {
+    const i = state.trip.findIndex((s) => s.id === place.id);
+    if (i < 0) atlas.travelling = false;
+    else atlas.stop = i;
+  }
+  seq.travel(atlas.head(place));
+  showPlace();
+}
+
+function arrive(left: Song, time: number): void {
+  atlas.arrive(left);
+  state.song = seq.song;
+  walkKeys.clear();
+  darken();
+  engine.leave(time);
+  tuneStrips();
+  bringIntoView();
+  roll.set(seq.loop, state.low);
+  loadSound();
+  showRange();
+  showTransport();
+  showLoops();
+  showMapTools();
+  showPlace();
+  persist();
+}
+
+function setOut(from?: number): void {
+  const song = atlas.setOut(from);
+  if (song) seq.travel(song);
+  if (!seq.playing && atlas.travelling) toggle();
+  showPlace();
+}
+
+travelBtn.addEventListener('click', () => {
+  if (atlas.travelling) atlas.travelling = false;
+  else setOut();
+  showPlace();
+});
+const beside = (by: number): void => {
+  const place = atlas.beside(by);
+  if (place) go(place);
+};
+$('#place-prev').addEventListener('click', () => beside(-1));
+$('#place-next').addEventListener('click', () => beside(1));
+$('#place-new').addEventListener('click', () => go(untitled()));
+
+const placeForm = $<HTMLFormElement>('#place-form');
+const placeInput = $<HTMLInputElement>('#place-input');
+let naming: (name: string) => void = () => {};
+function askName(value: string, then: (name: string) => void): void {
+  naming = then;
+  placeForm.hidden = false;
+  $('#place-actions').hidden = true;
+  placeInput.value = value;
+  placeInput.select();
+}
+function closeName(): void {
+  placeForm.hidden = true;
+  $('#place-actions').hidden = false;
+}
+placeForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const n = placeInput.value.trim().toLowerCase();
+  if (n) naming(n);
+  closeName();
+  showPlace();
+  persist();
+});
+placeInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeName();
+});
+placeInput.addEventListener('blur', () => setTimeout(closeName, 150));
+$('#place-save').addEventListener('click', () => askName('', (n) => atlas.keep(n, seq.song)));
+renameBtn.addEventListener('click', () => askName(atlas.name, (n) => atlas.rename(n)));
+
+const slug = (s: string): string => s.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'roam';
+
+$('#place-export').addEventListener('click', () => {
+  download(new Blob([JSON.stringify({ roam: 1, name: atlas.name, song: seq.song })], { type: 'application/json' }), `${slug(atlas.name)}.roam.json`);
+});
+const placeFile = $<HTMLInputElement>('#place-file');
+$('#place-import').addEventListener('click', () => placeFile.click());
+placeFile.addEventListener('change', () => {
+  const file = placeFile.files?.[0];
+  placeFile.value = '';
+  if (!file) return;
+  void file
+    .text()
+    .then((text) => cleanPlace(JSON.parse(text)))
+    .catch(() => null)
+    .then((place) => {
+      if (place) go(atlas.add(place.name, place.song));
+      else alert(`${file.name} is not a place`);
+    });
+});
+
+const wavBtn = $<HTMLButtonElement>('#wav');
+const stemsBtn = $<HTMLButtonElement>('#stems');
+async function render(from: HTMLButtonElement, stems: boolean): Promise<void> {
+  const song = structuredClone(seq.song);
+  const base = `${slug(atlas.name)}-${song.bpm}bpm`;
+  wavBtn.disabled = stemsBtn.disabled = true;
+  from.classList.add('active');
+  const label = from.textContent;
+  const jobs = stems ? audibleLoops(song) : [null];
+  const done = jobs.map(() => 0);
+  const queue = [...jobs.entries()];
+  const work = async (): Promise<void> => {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      const [k, i] = job;
+      const blob = await bounce(song, i, (d) => {
+        done[k] = d;
+        from.textContent = `${label} ${Math.round((done.reduce((a, b) => a + b, 0) / jobs.length) * 100)}%`;
+      });
+      done[k] = 1;
+      if (blob) download(blob, i === null ? `${base}.wav` : `${base}-${i + 1}-${slug(song.loops[i]?.sound.name ?? '')}.wav`);
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(3, Math.ceil(navigator.hardwareConcurrency / 4)) }, work));
+  } finally {
+    from.textContent = label;
+    wavBtn.disabled = stemsBtn.disabled = false;
+    from.classList.remove('active');
+  }
+}
+wavBtn.addEventListener('click', () => void render(wavBtn, false));
+stemsBtn.addEventListener('click', () => void render(stemsBtn, true));
+
+const tapeBtn = $<HTMLButtonElement>('#tape');
+async function toggleTape(): Promise<void> {
+  if (!tape.running) {
+    await wake();
+    await tape.start();
+  } else {
+    const blob = await tape.stop();
+    const now = new Date();
+    const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes()].map((n) => String(n).padStart(2, '0')).join('-');
+    if (blob) download(blob, `roam-${slug(atlas.name)}-${stamp}.wav`);
+  }
+  tapeBtn.classList.toggle('active', tape.running);
+  showTape();
+}
+function showTape(): void {
+  const s = Math.floor(tape.seconds);
+  const text = tape.running ? `tape ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'tape';
+  if (tapeBtn.textContent !== text) tapeBtn.textContent = text;
+}
+tapeBtn.addEventListener('click', () => void toggleTape());
+
+const sides = $('#sides');
+function showSide(side: Side): void {
+  state.side = side;
+  for (const b of sides.querySelectorAll<HTMLElement>('[data-side]')) b.classList.toggle('active', b.dataset.side === side);
+  $('#places').hidden = side !== 'places';
+  $('#browser').hidden = side !== 'sounds';
+  persist();
+}
+sides.addEventListener('click', (e) => {
+  const side = (e.target as HTMLElement).closest<HTMLElement>('[data-side]')?.dataset.side;
+  if (side === 'places' || side === 'sounds') showSide(side);
+});
+
 let clipboard: SeqNote[] = [];
 
 const views = $('#views');
@@ -442,7 +836,10 @@ function showView(v: View): void {
   for (const b of views.querySelectorAll<HTMLElement>('[data-view]')) b.classList.toggle('active', b.dataset.view === v);
   $('#roll').hidden = v !== 'roll';
   $('#contour').hidden = v !== 'map';
-  contour.setAnimated(v === 'map');
+  $('#tools').hidden = v !== 'roll';
+  $('#map-tools').hidden = v !== 'map';
+  walkKeys.clear();
+  travelMap.setAnimated(v === 'map');
   persist();
 }
 views.addEventListener('click', (e) => {
@@ -450,25 +847,37 @@ views.addEventListener('click', (e) => {
   if (v === 'roll' || v === 'map') showView(v);
 });
 
-function frame(): void {
+const PACE = 0.3;
+const WALKS: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-0.5, 0], ArrowRight: [0.5, 0] };
+function stroll(seconds: number): void {
+  if (!walkKeys.size) return;
+  const to = { ...seq.song.you };
+  for (const k of walkKeys) {
+    const [dx, dy] = WALKS[k] ?? [0, 0];
+    to.x = Math.min(0.98, Math.max(0.02, to.x + dx * PACE * seconds));
+    to.y = Math.min(0.96, Math.max(0.04, to.y + dy * PACE * seconds));
+  }
+  seq.song.you = to;
+  listenNow();
+}
+
+let lastFrame = 0;
+function frame(time: number): void {
+  stroll(Math.min(0.1, (time - lastFrame) / 1000));
+  lastFrame = time;
   if (seq.follow()) {
-    roll.set(seq.loop, state.low);
-    loadSound();
+    showCurrent();
     showLoops();
   }
-  const p = seq.position();
-  roll.setPlayhead(p && p.loop === seq.song.current ? p.step : null);
-  loopRows.forEach(({ progress }, i) => {
-    const loop = seq.song.loops[i];
-    progress.style.width = p && loop && p.loop === i ? `${(p.step / stepsOf(loop)) * 100}%` : '0';
-  });
-  if (!seq.playing) for (const { li } of loopRows) li.classList.remove('queued');
+  roll.setPlayhead(seq.position()?.step ?? null);
+  loopList.frame(seq);
+  if (tape.running) showTape();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
 const pressed = new Map<string, number>();
-const typing = (e: KeyboardEvent): boolean => e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+const typing = (e: KeyboardEvent): boolean => (e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
 window.addEventListener('keydown', (e) => {
   if (typing(e)) return;
   if (e.metaKey || e.ctrlKey) {
@@ -484,7 +893,13 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  if (e.altKey) return;
+  const digit = /^Digit([1-8])$/.exec(e.code);
+  if (e.altKey) {
+    if (!digit || e.repeat) return;
+    onlyLoop(Number(digit[1]) - 1);
+    e.preventDefault();
+    return;
+  }
   const i = CODES.indexOf(e.code);
   if (i >= 0) {
     e.preventDefault();
@@ -494,7 +909,16 @@ window.addEventListener('keydown', (e) => {
     play(note, e.shiftKey ? 1 : 0.75);
     return;
   }
-  const selected = roll.selection.size > 0;
+  const onMap = state.view === 'map';
+  if (onMap && WALKS[e.code]) {
+    e.preventDefault();
+    if (walkKeys.has(e.code)) return;
+    if (!walkKeys.size) seq.song.you = { ...you() };
+    walkKeys.add(e.code);
+    if (!seq.song.roam) setRoam(true);
+    return;
+  }
+  const selected = !onMap && roll.selection.size > 0;
   const arrows: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
   const arrow = arrows[e.code];
   if (arrow && selected) {
@@ -503,13 +927,19 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.repeat) return;
-  const digit = /^Digit([1-8])$/.exec(e.code);
-  if (digit) pickLoop(Number(digit[1]) - 1);
+  if (digit && e.shiftKey) turnLoop(Number(digit[1]) - 1);
+  else if (digit) pickLoop(Number(digit[1]) - 1);
   else if (e.code === 'Space') toggle();
   else if (e.code === 'KeyR') toggleRec();
+  else if (e.code === 'KeyM') showView(onMap ? 'roll' : 'map');
+  else if (e.code === 'KeyN') setRoam(!seq.song.roam);
+  else if (e.code === 'Comma') beside(-1);
+  else if (e.code === 'Period') beside(1);
+  else if (e.code === 'KeyB' && onMap) setMapTool('walk');
+  else if (e.code === 'KeyV' && onMap) setMapTool('route');
   else if (e.code === 'KeyB') setTool('draw');
   else if (e.code === 'KeyV') setTool('lasso');
-  else if (e.code === 'KeyC') setTool('erase');
+  else if (e.code === 'KeyC' && !onMap) setTool('erase');
   else if (e.code === 'KeyZ') shift(-1);
   else if (e.code === 'KeyX') shift(1);
   else if ((e.code === 'Backspace' || e.code === 'Delete') && selected) roll.deleteSelected();
@@ -518,7 +948,9 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Escape' && selected) roll.deselect();
   else if (e.code === 'Escape') {
     seq.setRecording(false);
+    atlas.travelling = false;
     seq.stop();
+    sources.clear();
     holdOn = pedal = false;
     sustain();
     engine.panic();
@@ -526,16 +958,19 @@ window.addEventListener('keydown', (e) => {
     keyboard.clear();
     showTransport();
     showLoops();
+    showPlace();
   } else return;
   e.preventDefault();
 });
 window.addEventListener('keyup', (e) => {
+  if (walkKeys.delete(e.code)) persist();
   const note = pressed.get(e.code);
   if (note === undefined) return;
   pressed.delete(e.code);
   stop(note);
 });
 window.addEventListener('blur', () => {
+  walkKeys.clear();
   for (const n of pressed.values()) stop(n);
   pressed.clear();
 });
@@ -552,6 +987,7 @@ volume.addEventListener('input', () => {
   engine.setVolume(state.volume);
   persist();
 });
+volume.addEventListener('change', () => volume.blur());
 
 const midiNote = $('#midi');
 void startMidi({
@@ -575,10 +1011,15 @@ void startMidi({
   if (!ok) midiNote.hidden = true;
 });
 
+tuneStrips();
 loadSound();
 showRange();
 showTransport();
 showLoops();
+showMapTools();
+showPlace();
 setTool('draw');
+setMapTool('walk');
+showSide(state.side);
 showView(state.view);
-window.roam = { engine, seq, roll, state, sound };
+window.roam = { engine, seq, roll, state, atlas, tape, sound, you };

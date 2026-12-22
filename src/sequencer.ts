@@ -1,10 +1,17 @@
 import { clamp, cleanMacros, cleanPatch, type Macros, type Patch } from './audio/patch.ts';
+import { UNITY } from './audio/strip.ts';
+import { SCALES, stray } from './scales.ts';
+import { along, thin, type Spot } from './walk.ts';
 
 export const STEPS_PER_BAR = 16;
 
 export const LOOP_COUNT = 8;
 
-export const BAR_CHOICES = [1, 2, 4] as const;
+export const BAR_CHOICES = [1, 2, 3, 4, 8] as const;
+
+export const ROUTE_CHOICES = [4, 8, 16, 32, 64] as const;
+
+const MAX_STEPS = 8 * STEPS_PER_BAR;
 
 export interface SeqNote {
   step: number;
@@ -25,7 +32,17 @@ export interface Loop {
   bars: number;
   notes: SeqNote[];
   sound: Sound;
+  on: boolean;
+  level: number;
+  pan: number;
+  chance: number;
+  wander: number;
+  spot: Spot;
 }
+
+export type Mix = Pick<Loop, 'level' | 'pan' | 'chance' | 'wander'>;
+
+export const MIX: Mix = { level: UNITY, pan: 0, chance: 1, wander: 0 };
 
 export interface Song {
   bpm: number;
@@ -33,10 +50,37 @@ export interface Song {
   current: number;
   chain: boolean;
   click: boolean;
+  root: number;
+  scale: string;
+  roam: boolean;
+  you: Spot;
+  route: Spot[];
+  routeBars: number;
+}
+
+export function homeSpot(i: number): Spot {
+  const angle = (i / LOOP_COUNT) * Math.PI * 2 - Math.PI / 2;
+  return { x: Number((0.5 + 0.3 * Math.cos(angle)).toFixed(3)), y: Number((0.5 + 0.33 * Math.sin(angle)).toFixed(3)) };
+}
+
+export function emptyLoop(i: number, sound: Sound): Loop {
+  return { bars: 1, notes: [], sound: structuredClone(sound), on: true, ...MIX, spot: homeSpot(i) };
 }
 
 export function emptySong(sound: Sound): Song {
-  return { bpm: 96, loops: Array.from({ length: LOOP_COUNT }, () => ({ bars: 1, notes: [], sound: structuredClone(sound) })), current: 0, chain: false, click: false };
+  return {
+    bpm: 96,
+    loops: Array.from({ length: LOOP_COUNT }, (_, i) => emptyLoop(i, sound)),
+    current: 0,
+    chain: false,
+    click: false,
+    root: 0,
+    scale: 'all notes',
+    roam: false,
+    you: { x: 0.5, y: 0.5 },
+    route: [],
+    routeBars: 16,
+  };
 }
 
 export function withoutDoubles(notes: SeqNote[], keep: ReadonlySet<SeqNote> = new Set()): SeqNote[] {
@@ -61,6 +105,13 @@ export function cleanSound(raw: unknown, fallback: Sound): Sound {
   };
 }
 
+function cleanSpot(raw: unknown, fallback: Spot): Spot {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const r = raw as Record<string, unknown>;
+  const at = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, 0, 1) : d);
+  return { x: at(r.x, fallback.x), y: at(r.y, fallback.y) };
+}
+
 export function cleanSong(raw: unknown, fallback: Sound): Song {
   const song = emptySong(fallback);
   if (!raw || typeof raw !== 'object') return song;
@@ -70,6 +121,12 @@ export function cleanSong(raw: unknown, fallback: Sound): Song {
   song.current = clamp(Math.round(num(r.current, 0)), 0, LOOP_COUNT - 1);
   song.chain = r.chain === true;
   song.click = r.click === true;
+  song.root = clamp(Math.round(num(r.root, 0)), 0, 11);
+  song.scale = SCALES.find((x) => x.id === r.scale)?.id ?? song.scale;
+  song.roam = r.roam === true;
+  song.you = cleanSpot(r.you, song.you);
+  song.route = Array.isArray(r.route) ? thin(r.route.map((p: unknown) => cleanSpot(p, song.you))) : [];
+  song.routeBars = (ROUTE_CHOICES as readonly number[]).includes(num(r.routeBars, 16)) ? num(r.routeBars, 16) : 16;
   if (Array.isArray(r.loops)) {
     r.loops.slice(0, LOOP_COUNT).forEach((l: unknown, i) => {
       if (!l || typeof l !== 'object') return;
@@ -81,11 +138,21 @@ export function cleanSong(raw: unknown, fallback: Sound): Song {
             const nr = n as Record<string, unknown>;
             const step = Math.round(num(nr.step, -1));
             const note = Math.round(num(nr.note, -1));
-            if (step < 0 || step >= 4 * STEPS_PER_BAR || note < 0 || note > 127) return [];
-            return [{ step, note, length: clamp(Math.round(num(nr.length, 1)), 1, 4 * STEPS_PER_BAR), velocity: clamp(num(nr.velocity, 0.8), 0.05, 1) }];
+            if (step < 0 || step >= MAX_STEPS || note < 0 || note > 127) return [];
+            return [{ step, note, length: clamp(Math.round(num(nr.length, 1)), 1, MAX_STEPS), velocity: clamp(num(nr.velocity, 0.8), 0.05, 1) }];
           })
         : [];
-      song.loops[i] = { bars, notes: withoutDoubles(notes), sound: cleanSound(lr.sound, fallback) };
+      song.loops[i] = {
+        bars,
+        notes: withoutDoubles(notes),
+        sound: cleanSound(lr.sound, fallback),
+        on: typeof lr.on === 'boolean' ? lr.on : i === song.current || !notes.length,
+        level: clamp(num(lr.level, MIX.level), 0, 1),
+        pan: clamp(num(lr.pan, MIX.pan), -1, 1),
+        chance: clamp(num(lr.chance, MIX.chance), 0, 1),
+        wander: clamp(num(lr.wander, MIX.wander), 0, 1),
+        spot: cleanSpot(lr.spot, homeSpot(i)),
+      };
     });
   }
   return song;
@@ -93,17 +160,46 @@ export function cleanSong(raw: unknown, fallback: Sound): Song {
 
 export const stepsOf = (loop: Loop): number => loop.bars * STEPS_PER_BAR;
 
+export const has = (loop: Loop | undefined): loop is Loop => !!loop && loop.notes.length > 0;
+
+export interface Due {
+  source: SeqNote;
+  note: number;
+  velocity: number;
+  length: number;
+}
+
+export function dueAt(song: Song, loop: Loop, step: number, random: () => number = Math.random): Due[] {
+  return loop.notes
+    .filter((n) => n.step === step && (loop.chance >= 1 || random() < loop.chance))
+    .map((n) => ({
+      source: n,
+      note: loop.wander > 0 && random() < loop.wander ? clamp(stray(n.note, song.root, song.scale, random), 0, 127) : n.note,
+      velocity: n.velocity,
+      length: n.length,
+    }));
+}
+
+export function youAt(song: Song, step: number): Spot {
+  if (song.route.length < 2) return song.you;
+  return along(song.route, step / (song.routeBars * STEPS_PER_BAR)) ?? song.you;
+}
+
 export interface SeqHost {
   now: () => number;
   play: (note: number, velocity: number, start: number, end: number, sound: Sound, loop: number) => void;
   click: (time: number, accent: boolean) => void;
+  step: (time: number, step: number) => void;
+  onward: (bars: number) => Song | null;
+  arrive: (left: Song, time: number) => void;
   stopAll: () => void;
 }
 
 interface Mark {
-  loop: number;
   step: number;
   time: number;
+  loop: number;
+  local: number;
 }
 
 const AHEAD = 0.12;
@@ -113,8 +209,10 @@ export class Sequencer {
   playing = false;
   recording = false;
   queued: number | null = null;
+  pending: Song | null = null;
+  private active: boolean[] = [];
   private readonly host: SeqHost;
-  private next: Mark = { loop: 0, step: 0, time: 0 };
+  private next: Mark = { step: 0, time: 0, loop: 0, local: 0 };
   private marks: Mark[] = [];
   private timer = 0;
   private readonly skip = new Map<SeqNote, number>();
@@ -141,7 +239,7 @@ export class Sequencer {
     if (this.playing) return;
     this.playing = true;
     this.takeSaved = false;
-    this.next = { loop: this.song.current, step: 0, time: this.host.now() + 0.06 };
+    this.next = { step: 0, time: this.host.now() + 0.06, loop: this.song.current, local: 0 };
     this.marks = [];
     this.tick();
     this.timer = window.setInterval(() => this.tick(), 25);
@@ -155,49 +253,96 @@ export class Sequencer {
     this.held.clear();
     this.skip.clear();
     this.marks = [];
+    this.active = [];
     this.host.stopAll();
+    const pending = this.pending;
+    if (pending) this.arrive(pending, this.host.now());
   }
 
   select(i: number): void {
     const to = clamp(i, 0, LOOP_COUNT - 1);
-    if (!this.playing) {
+    if (this.playing && this.song.chain) {
+      this.queued = to === this.audibleLoop() ? null : to;
+    } else {
       this.song.current = to;
       this.queued = null;
-    } else {
-      this.queued = to === this.audibleLoop() ? null : to;
     }
   }
 
-  position(): { loop: number; step: number } | null {
-    if (!this.playing) return null;
-    const now = this.host.now();
-    let mark: Mark | undefined;
-    for (const m of this.marks) if (m.time <= now) mark = m;
-    if (!mark) return null;
-    return { loop: mark.loop, step: mark.step + Math.min(1, (now - mark.time) / this.stepTime) };
+  turn(i: number, on?: boolean): void {
+    const loop = this.song.loops[i];
+    if (has(loop)) loop.on = on ?? !loop.on;
+  }
+
+  only(i: number): void {
+    if (!has(this.song.loops[i])) return;
+    this.song.loops.forEach((l, k) => {
+      if (l.notes.length) l.on = k === i;
+    });
+  }
+
+  travel(song: Song): void {
+    if (this.playing) this.pending = song;
+    else this.arrive(song, this.host.now());
+  }
+
+  setChain(on: boolean): void {
+    this.song.chain = on;
+    this.queued = null;
+    this.next.loop = this.song.current;
+    this.next.local = this.next.step % stepsOf(this.loop);
+    this.marks = this.marks.map((m) => ({ ...m, loop: this.song.current, local: m.step % stepsOf(this.loop) }));
+  }
+
+  sounds(i: number): boolean {
+    if (!this.playing) return false;
+    return this.song.chain ? this.audibleLoop() === i : this.active[i] === true;
+  }
+
+  waiting(i: number): boolean {
+    if (!this.playing) return false;
+    if (this.song.chain) return this.queued === i;
+    const loop = this.song.loops[i];
+    return has(loop) && this.active[i] !== undefined && this.active[i] !== loop.on;
+  }
+
+  position(i = this.song.current): { loop: number; step: number } | null {
+    const mark = this.playing ? this.audible() : undefined;
+    const loop = this.song.loops[i];
+    if (!mark || !loop || (this.song.chain && mark.loop !== i)) return null;
+    const into = clamp((this.host.now() - mark.time) / this.stepTime, 0, 1);
+    return { loop: i, step: (this.song.chain ? mark.local : mark.step % stepsOf(loop)) + into };
+  }
+
+  clock(): number | null {
+    const mark = this.playing ? this.audible() : undefined;
+    return mark ? mark.step + clamp((this.host.now() - mark.time) / this.stepTime, 0, 1) : null;
   }
 
   follow(): boolean {
-    const p = this.position();
-    if (!p || p.loop === this.song.current) return false;
-    this.song.current = p.loop;
+    if (!this.song.chain) return false;
+    const mark = this.audible();
+    if (!mark || mark.loop === this.song.current) return false;
+    this.song.current = mark.loop;
     return true;
   }
 
-  remember(): void {
-    this.undoStack.push(JSON.stringify(this.song.loops.map((l) => ({ bars: l.bars, notes: l.notes }))));
+  remember(withOn = false): void {
+    this.undoStack.push(JSON.stringify({ loops: this.song.loops.map((l) => ({ bars: l.bars, notes: l.notes })), on: withOn ? this.song.loops.map((l) => l.on) : null }));
     if (this.undoStack.length > 100) this.undoStack.shift();
   }
 
   undo(): boolean {
     const last = this.undoStack.pop();
     if (!last) return false;
-    const back = cleanSong({ loops: JSON.parse(last) }, this.loop.sound).loops;
+    const snapshot = JSON.parse(last) as { loops: unknown; on: boolean[] | null };
+    const back = cleanSong({ loops: snapshot.loops }, this.loop.sound).loops;
     this.song.loops.forEach((l, i) => {
       const b = back[i];
       if (!b) return;
       l.bars = b.bars;
       l.notes = b.notes;
+      l.on = snapshot.on?.[i] ?? l.on;
     });
     this.skip.clear();
     return true;
@@ -206,9 +351,10 @@ export class Sequencer {
   remove(i: number): void {
     const loop = this.song.loops[i];
     if (!loop || (!loop.notes.length && loop.bars === 1)) return;
-    this.remember();
+    this.remember(true);
     loop.notes = [];
     loop.bars = 1;
+    loop.on = true;
   }
 
   duplicate(): number | null {
@@ -217,8 +363,9 @@ export class Sequencer {
       const i = (from + k) % LOOP_COUNT;
       const slot = this.song.loops[i];
       if (slot && !slot.notes.length) {
-        this.remember();
-        this.song.loops[i] = structuredClone(this.loop);
+        this.remember(true);
+        this.song.loops[i] = { ...structuredClone(this.loop), spot: slot.spot };
+        if (this.loop.notes.length) this.loop.on = false;
         this.select(i);
         return i;
       }
@@ -257,16 +404,23 @@ export class Sequencer {
   setRecording(on: boolean): void {
     this.recording = on;
     this.takeSaved = false;
-    if (!on) this.held.clear();
+    if (on) this.loop.on = true;
+    else this.held.clear();
+  }
+
+  private audible(): Mark | undefined {
+    const now = this.host.now();
+    return this.marks.findLast((m) => m.time <= now);
   }
 
   private audibleLoop(): number {
-    return this.position()?.loop ?? this.next.loop;
+    return this.audible()?.loop ?? this.next.loop;
   }
 
   private tick(): void {
     const horizon = this.host.now() + AHEAD;
     while (this.next.time < horizon) {
+      if (this.next.step % STEPS_PER_BAR === 0) this.bar();
       this.schedule(this.next);
       this.advance();
     }
@@ -275,39 +429,68 @@ export class Sequencer {
     if (lastPast > 0) this.marks = this.marks.slice(lastPast);
   }
 
+  private bar(): void {
+    const to = this.pending ?? (this.next.step > 0 ? this.host.onward(this.next.step / STEPS_PER_BAR) : null);
+    if (to) {
+      const time = this.next.time;
+      this.arrive(to, time);
+      this.next = { step: 0, time, loop: this.song.current, local: 0 };
+    }
+    this.active = this.song.loops.map((l) => l.on);
+  }
+
+  private arrive(song: Song, time: number): void {
+    this.pending = null;
+    this.queued = null;
+    this.held.clear();
+    this.skip.clear();
+    this.undoStack.length = 0;
+    this.marks = [];
+    this.takeSaved = false;
+    const left = this.song;
+    this.song = song;
+    this.host.arrive(left, time);
+  }
+
   private schedule(at: Mark): void {
     this.marks.push({ ...at });
-    const loop = this.song.loops[at.loop];
-    if (!loop) return;
+    const { song } = this;
+    if (song.click && at.step % 4 === 0) this.host.click(at.time, at.step % STEPS_PER_BAR === 0);
+    this.host.step(at.time, at.step);
+    song.loops.forEach((loop, i) => {
+      if (song.chain ? i === at.loop : this.active[i]) this.playStep(loop, i, song.chain ? at.local : at.step % stepsOf(loop), at.time);
+    });
+  }
+
+  private playStep(loop: Loop, i: number, step: number, time: number): void {
     const dur = this.stepTime;
-    if (this.song.click && at.step % 4 === 0) this.host.click(at.time, at.step % STEPS_PER_BAR === 0);
-    for (const n of loop.notes) {
-      if (n.step !== at.step) continue;
-      const passed = this.skip.get(n);
+    for (const due of dueAt(this.song, loop, step)) {
+      const passed = this.skip.get(due.source);
       if (passed !== undefined) {
-        this.skip.delete(n);
-        if (Math.abs(passed - at.time) < dur / 2) continue;
+        this.skip.delete(due.source);
+        if (Math.abs(passed - time) < dur / 2) continue;
       }
-      this.host.play(n.note, n.velocity, at.time, at.time + n.length * dur - 0.008, loop.sound, at.loop);
+      this.host.play(due.note, due.velocity, time, time + due.length * dur - 0.008, loop.sound, i);
     }
   }
 
   private advance(): void {
     this.next.time += this.stepTime;
     this.next.step++;
+    this.next.local++;
     const loop = this.song.loops[this.next.loop];
-    if (!loop || this.next.step < stepsOf(loop)) return;
-    this.next.step = 0;
+    if (loop && this.next.local < stepsOf(loop)) return;
+    this.next.local = 0;
     if (this.queued !== null) {
       this.next.loop = this.queued;
       this.queued = null;
-    } else if (this.song.chain) {
-      for (let k = 1; k <= LOOP_COUNT; k++) {
-        const i = (this.next.loop + k) % LOOP_COUNT;
-        if (this.song.loops[i]?.notes.length) {
-          this.next.loop = i;
-          break;
-        }
+      return;
+    }
+    for (let k = 1; k <= LOOP_COUNT; k++) {
+      const i = (this.next.loop + k) % LOOP_COUNT;
+      if (this.song.chain && has(this.song.loops[i])) {
+        this.next.loop = i;
+        return;
       }
     }
   }

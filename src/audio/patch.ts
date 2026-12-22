@@ -2,7 +2,7 @@ export type Wave = 'sine' | 'triangle' | 'sawtooth' | 'square';
 
 export type FilterType = 'lowpass' | 'bandpass' | 'highpass';
 
-export type Category = 'keys' | 'pad' | 'texture' | 'user';
+export type Category = 'keys' | 'pad' | 'texture' | 'hit' | 'nature' | 'user';
 
 export interface Patch {
   oscA: Wave;
@@ -10,10 +10,13 @@ export interface Patch {
   filterType: FilterType;
   mix: number;
   octaveB: number;
+  tuneB: number;
+  body: number;
   detune: number;
   sub: number;
   noise: number;
   fm: number;
+  gain: number;
   attack: number;
   decay: number;
   sustain: number;
@@ -27,6 +30,10 @@ export interface Patch {
   glide: number;
   vibRate: number;
   vibDepth: number;
+  pitchEnv: number;
+  pitchDecay: number;
+  tremDepth: number;
+  tremRate: number;
   reverb: number;
   delay: number;
   feedback: number;
@@ -73,11 +80,14 @@ export interface ParamSpec {
 export const PARAMS: ParamSpec[] = [
   { key: 'mix', label: 'b lvl', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'level of oscillator b against a' },
   { key: 'octaveB', label: 'b oct', group: 'osc', min: -1, max: 2, step: 1, unit: '', help: 'octave of oscillator b' },
+  { key: 'tuneB', label: 'b tune', group: 'osc', min: -12, max: 12, step: 0.05, unit: 'st', help: 'tuning of oscillator b in semitones: a fifth at 7, bells and gongs in between with fm' },
+  { key: 'body', label: 'body', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'level of the oscillators: at 0 only the noise is left, for wind, water and shakers' },
   { key: 'detune', label: 'detune', group: 'osc', min: 0, max: 50, step: 0.5, unit: 'ct', help: 'spread between a and b, in cents' },
   { key: 'sub', label: 'sub', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'sine an octave below' },
-  { key: 'noise', label: 'noise', group: 'osc', min: 0, max: 0.6, step: 0.01, unit: '', help: 'breath of noise in each voice' },
+  { key: 'noise', label: 'noise', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'breath of noise in each voice' },
   { key: 'drift', label: 'drift', group: 'osc', min: 0, max: 20, step: 0.5, unit: 'ct', help: 'random tuning of each voice, like an old oscillator' },
   { key: 'fm', label: 'fm', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'b bends the pitch of a: bells, metal and growl; turn b level down to hear only a' },
+  { key: 'gain', label: 'gain', group: 'amp', min: 0, max: 4, step: 0.05, unit: 'x', help: 'loudness of the sound itself' },
   { key: 'attack', label: 'attack', group: 'amp', min: 0.001, max: 5, step: 0.001, unit: 's', log: true, help: 'time to full level' },
   { key: 'decay', label: 'decay', group: 'amp', min: 0.02, max: 6, step: 0.01, unit: 's', log: true, help: 'time to fall to sustain' },
   { key: 'sustain', label: 'sustain', group: 'amp', min: 0, max: 1, step: 0.01, unit: '', help: 'level while held' },
@@ -90,6 +100,10 @@ export const PARAMS: ParamSpec[] = [
   { key: 'glide', label: 'glide', group: 'mod', min: 0, max: 2, step: 0.005, unit: 's', help: 'each note slides in from the pitch of the one before' },
   { key: 'vibDepth', label: 'vibrato', group: 'mod', min: 0, max: 100, step: 1, unit: 'ct', help: 'how far the pitch wobbles' },
   { key: 'vibRate', label: 'vib rate', group: 'mod', min: 0.1, max: 12, step: 0.05, unit: 'hz', log: true, help: 'how fast the pitch wobbles' },
+  { key: 'pitchEnv', label: 'drop', group: 'mod', min: -24, max: 24, step: 0.1, unit: 'st', help: 'each note starts this far above its pitch and falls to it: drums; below 0 it rises: drips and birds' },
+  { key: 'pitchDecay', label: 'drop dec', group: 'mod', min: 0.005, max: 2, step: 0.001, unit: 's', log: true, help: 'how fast the drop reaches the pitch' },
+  { key: 'tremDepth', label: 'tremolo', group: 'mod', min: 0, max: 1, step: 0.01, unit: '', help: 'how far the level pulses' },
+  { key: 'tremRate', label: 'trem rt', group: 'mod', min: 0.05, max: 40, step: 0.05, unit: 'hz', log: true, help: 'how fast the level pulses: slow for breathing, fast for insects' },
   { key: 'reverb', label: 'room', group: 'fx', min: 0.5, max: 10, step: 0.1, unit: 's', help: 'length of the reverb tail' },
   { key: 'delay', label: 'echo', group: 'fx', min: 0.05, max: 1.2, step: 0.005, unit: 's', help: 'time between echoes' },
   { key: 'feedback', label: 'repeats', group: 'fx', min: 0, max: 0.85, step: 0.01, unit: '', help: 'how long the echoes go on' },
@@ -105,10 +119,13 @@ export const BASE: Patch = {
   filterType: 'lowpass',
   mix: 0.5,
   octaveB: 0,
+  tuneB: 0,
+  body: 1,
   detune: 8,
   sub: 0.2,
   noise: 0.02,
   fm: 0,
+  gain: 1,
   attack: 0.005,
   decay: 1.2,
   sustain: 0.5,
@@ -122,6 +139,10 @@ export const BASE: Patch = {
   glide: 0,
   vibRate: 5,
   vibDepth: 0,
+  pitchEnv: 0,
+  pitchDecay: 0.08,
+  tremDepth: 0,
+  tremRate: 4,
   reverb: 3,
   delay: 0.35,
   feedback: 0.3,

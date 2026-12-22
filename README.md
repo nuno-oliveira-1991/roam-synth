@@ -1,12 +1,16 @@
 # Roam Synth
 
-An analog-style synth with eight loop slots. Pick a sound for a loop, shape it with four macro knobs and a knob for every setting, play it from the computer keyboard, the dot keyboard or a midi keyboard, and draw or record it into the loop.
+An analog-style synth project to explore and try sound design tools and have fun playing. It has eight loop slots, pick a sound for a loop, shape it with four macro knobs and a knob for every setting, play it from the computer keyboard, the dot keyboard or a midi keyboard, and draw or record it into the loop.
+
+The eight loops play together, each with its own instrument and its own room. Keep them as a *place* (a desert, a jungle, a temple, an orbit), walk among them on a map, and string places into a trip. For soundtracks, games, playing live, or an evening at home.
+
+Start here: pick a place on the left, press space, press `m` for the map, and drag yourself around it.
 
 ```
 npm install
 npm run dev        # opens the synth
 npm run build      # type-checks, then builds to dist/
-npm test           # type-checks, then plays it in headless Chrome
+npm test           # type-checks, then plays it in headless Chrome, in parts side by side
 ```
 
 No framework and no audio library: plain Web Audio, strict TypeScript and Vite. Every control explains itself when you hover over it.
@@ -17,17 +21,25 @@ No framework and no audio library: plain Web Audio, strict TypeScript and Vite. 
 |---|---|
 | `a w s e d f t g y h u j k o l p ;` | notes, from the low c shown on the keyboard (shift is louder) |
 | `z` `x` | keyboard an octave down / up |
-| space | play / stop the loop |
-| `r` | record into the loop (starts it when stopped) |
-| `1`–`8` | pick a loop |
-| `b` `v` `c` | draw, lasso, erase |
+| space | play / stop the loops that are on |
+| `r` | record into the current loop (starts it when stopped) |
+| `1`–`8` | pick a loop to edit and play |
+| shift `1`–`8` | turn a loop on or off, at the next bar |
+| ⌥ `1`–`8` | only that loop, at the next bar |
+| `,` `.` | travel to the place before / after |
+| `m` | roll / map |
+| `n` | roam on / off |
+| `b` `v` `c` | on the roll: draw, lasso, erase · on the map: walk (`b`), route (`v`) |
 | ⌘a ⌘c ⌘x ⌘v | select all notes, copy, cut, paste (into any loop) |
 | ⌫ | delete the selected notes |
-| `↑` `↓` | with notes selected: move them a step earlier / later (shift: a beat) |
-| `←` `→` | with notes selected: a semitone down / up (shift: an octave); otherwise the previous / next sound |
+| `↑` `↓` `←` `→` | on the map: walk |
+| `↑` `↓` | on the roll, with notes selected: move them a step earlier / later (shift: a beat) |
+| `←` `→` | on the roll, with notes selected: a semitone down / up (shift: an octave); otherwise the previous / next sound |
 | ⌘z | undo a change to the notes |
-| esc | drop the selection; otherwise stop and silence everything |
+| esc | drop the selection; otherwise stop, end the trip and silence everything |
 | mouse or touch on the dots | play; drag to glide across notes; lower on a dot is louder |
+
+**scale**: next to the keyboard, a home note and a scale. What you play or draw moves to the nearest note of the scale; dots outside it are small. *all notes* moves nothing. Each place has its own.
 
 **hold** keeps notes ringing, like the sustain pedal.
 
@@ -35,7 +47,15 @@ No framework and no audio library: plain Web Audio, strict TypeScript and Vite. 
 
 ## Loops
 
-The list on the left holds eight loops, each with its own notes, length (1, 2 or 4 bars) and sound. Click a loop to edit it and hear it; while playing, the loop you pick starts when the playing one comes round (its number blinks until then). The panel always shows the sound of the current loop, and picking a sound below gives it to that loop. × on a loop removes its notes (undo brings them back). **chain** plays every loop with notes in turn, each with its sound. **dup** copies the current loop, notes and sound, into the next empty one.
+The list on the left holds eight loops, each with its own notes, length (1, 2, 3, 4 or 8 bars), sound and loudness. All the loops that are on play together, on one clock. Loops of different lengths drift against each other: a 3 bar loop over a 4 bar one takes 12 bars to come round.
+
+- **The number** turns a loop on or off at the next bar; it blinks until then. ⌥click leaves only that one on.
+- **The name** picks the loop to edit. The panel, the roll and the keyboard follow it; what is playing does not change. The keyboard moves to the loop's octave when none of its notes are in view.
+- **The slider** is its loudness. × removes its notes (undo brings them back).
+
+**chain** plays the loops one at a time, in turn, instead of together. **dup** copies the current loop into the next empty one and plays the copy in its place, to make a variation of it.
+
+Four small knobs belong to the loop: **level**, **pan**, **chance** (how likely each note is to play) and **wander** (how often a note strays to a neighbour in the scale, or an octave away). A little of the last two and a loop is never quite the same twice.
 
 The **roll** shows the current loop over the keyboard: each column sits above its dot, and time runs down in sixteenth notes. The line under it says which note and which bar, beat and step the pointer is on.
 
@@ -43,7 +63,32 @@ The **roll** shows the current loop over the keyboard: each column sits above it
 - **lasso** (`v`): drag round notes to select them (shift adds). Drag one to move them all, drag a lower edge to lengthen them all, use the arrows to nudge, ⌫ or **delete** to remove, ⌘c ⌘v to copy them into another loop. A note pasted, dragged or nudged onto another note of the same pitch and step replaces it.
 - **erase** (`c`): click or drag over notes. A right-drag erases with any tool.
 
-**rec** records what you play into the loop that is sounding, on the nearest step, while it keeps going round (overdub). **undo** takes back the last change to the notes, a whole recorded take at once. **click** sounds a metronome; **bpm** sets the tempo.
+**rec** records what you play into the current loop, on the nearest step, while it keeps going round (overdub). **undo** takes back the last change to the notes, a whole recorded take at once. **click** sounds a metronome; **bpm** sets the tempo.
+
+## Places
+
+A place is a whole song: eight loops with their sounds, the tempo, the scale and the map. Twelve come with the synth: desert, jungle, ancient, space and water. Clicking one travels there: at the next bar when playing, while the old place rings out.
+
+**Changes are never lost.** In a place of your own, everything you do is kept as you do it. A factory place stays as it was: change one and leave, and your version is kept beside it (*canopy 2*). A * after the name says it has changed. Turning loops on and off and walking are playing, not changes.
+
+**new** goes to an empty place, **save as** keeps this one under a new name, **rename** and × are for your own. **export** and **import** keep a place as a file, to back up or share.
+
+**A trip** is an itinerary: + on a place adds it, the bars say how long to stay (click for 4, 8, 16 or 32), and **travel** sets out, from place to place and round again. Click a stop to travel on from there.
+
+## The map
+
+Every loop has a spot on the map; the ring is you. With **roam** on you hear each loop by how near you are: close is full and clear, further off is quieter, darker and more of the room than the sound, and it moves left and right as you pass. What you play by hand is always near.
+
+- **walk** (`b`): drag, or use the arrow keys. Drag a loop to move it, click it to edit it, shift-click to turn it on or off.
+- **route** (`v`): draw a way round. While the loops play you walk it in the bars you choose and come back to its start; take over with the arrows or the mouse at any time. **clear** forgets it.
+
+The hills are the loops, higher as they sound, with a bump for each note. The land spreads with space, moves with motion and the level, and roughens with color; tone sets how many lines are drawn. It moves only while it is shown.
+
+## Making files
+
+- **tape** (at the top) records everything you hear, live playing too, to a 24 bit wav. Click again to stop and keep it.
+- **wav** renders one whole round of the loops that are on (with roam on, the route too; 64 bars at most). Its end runs into its start, so it loops in a game or a film without a seam.
+- **stems** does the same with a file for each loop, all the same length, to fade in and out in a game engine or mix in a daw.
 
 ## The knobs
 
@@ -58,44 +103,59 @@ The four big knobs are the macros:
 
 The small knobs are every setting under them:
 
-- **osc**: the waves of a and b, b's level and octave, detune, sub, noise, drift, and **fm** (b modulates a's frequency, for bells and metal).
-- **amp**: attack, decay, sustain, release.
+- **osc**: the waves of a and b, b's level, octave and tuning, **body** (the level of the oscillators: at 0 only noise is left, for wind and water), detune, sub, noise, drift, and **fm** (b modulates a's frequency, for bells and metal).
+- **amp**: gain, attack, decay, sustain, release.
 - **filter**: **type** (low, band or high pass), cutoff, reso, the filter envelope's depth and decay, and key tracking.
-- **mod**: **glide** from the last note, **vibrato** depth and rate.
+- **mod**: **glide** from the last note, **vibrato** depth and rate, **drop** (each note falls to its pitch, for drums, or rises to it, for drips and birds) and **tremolo** depth and rate (slow for breathing, fast for insects).
 - **fx**: room length, echo time and repeats.
 
-Each loop's voices play with its own patch. The macros, the room and the echo are shared, and follow the loop that is sounding.
+Every loop has all of this to itself, macros, echo and room included.
 
 ## Sounds
 
-22 factory presets in three kinds: keys, pads and textures. Search by name, filter by kind, star the ones you like (★), and **save as** to keep the current loop's sound as your own (under *mine*, with × to delete). A sound that differs from its preset, in a setting or a macro, shows * after its name until you save it or turn it back.
+48 factory presets in five kinds: keys, pads, textures, hits (drums, bells, shakers) and nature (wind, water, birds, insects). Search by name, filter by kind, star the ones you like (★), and **save as** to keep the current loop's sound as your own (under *mine*, with × to delete). A sound that differs from its preset, in a setting or a macro, shows * after its name until you save it or turn it back.
 
-Everything is kept in the browser (`localStorage`, key `roam:v1`; what was kept under `loam:v1`, the synth's old name, is read once): the loops with their sounds, stars, your presets, tempo, volume, octave and the view.
+Everything is kept in the browser (`localStorage`, key `roam:v1`; what was kept under `loam:v1`, the synth's old name, is read once): where you are, your places, the trip, stars, your presets, tempo, volume, octave and the view.
 
 ## How it is built
 
 ```
 src/
-  main.ts           wires the engine, the sequencer, the panel, keys, midi and storage
+  main.ts           wires the engine, the sequencer, the places, the panel, keys, midi and storage
   store.ts          what is kept between visits, read back defensively
-  sequencer.ts      the loops and their sounds, the transport (scheduled ahead on the audio clock) and the recorder
+  sequencer.ts      the song: loops, their sounds and mix, the transport (scheduled ahead on the audio clock) and the recorder
+  atlas.ts          where you are: travelling, keeping changes, the trip
+  places.ts         the factory places, written as short scores
+  scales.ts         the scales, moving a note into one, wandering in one
+  walk.ts           the map's geometry: what is heard from where, and walking a route
   midi.ts           web midi in
   audio/
     patch.ts        the patch, the macros and each knob's range
     presets.ts      the factory presets
-    voice.ts        one note: two oscillators (with fm), sub, noise, filter, envelopes and glide
-    engine.ts       voices → saturation → tilt → tape wow → chorus → echo + reverb → compressor
+    voice.ts        one note: two oscillators (with fm), sub, noise, filter, envelopes, glide and drop
+    strip.ts        one loop's chain: tremolo → distance → saturation → tilt → tape wow → chorus → level and pan → echo and room
+    engine.ts       voices → strips → shared rooms → compressor → limiter → soft ceiling
+    bounce.ts       renders a round of the loops offline, without a seam
+    tape.ts         records the output (tape.worklet.ts runs on the audio thread)
+    wav.ts          writes wav files
   ui/
+    loops.ts        the loop list: on, pick, loudness
+    places.ts       the list of places and the trip
+    map.ts          the map: spots, you, the route
+    contour.ts      the land under it (marching squares over moving noise)
     knob.ts         the drawn knobs
     deck.ts         a knob for every setting of the patch
     roll.ts         the loop editor, lined up with the keyboard: draw, lasso, erase
     keyboard.ts     the dot keyboard
     browser.ts      the preset list
-    contour.ts      the contour map (marching squares over moving noise)
     noise.ts        3d gradient noise
-tests/smoke.test.mjs   plays it end to end in headless Chrome
+    dom.ts          small helpers for elements
+tests/smoke.test.mjs   starts the synth and plays the parts, several at a time
+tests/parts/           keys, loops, layers, places, roam, export, levels, screens
 ```
 
-The **map** is a height field: a hill whose width follows space, moving noise whose speed follows motion and the level, whose roughness follows color, and a raised bump under every sounding note. Tone sets how many contour lines are drawn. It moves only while it is shown.
+There are four reverb rooms (0.8, 3, 6 and 10 seconds), shared by all loops and opened only when a sound needs them; **room** blends the two nearest. Travelling gives the new place fresh strips, and the old ones close once they have rung out.
+
+`npm test` runs every part; `node tests/smoke.test.mjs roam places` runs some.
 
 The test uses Playwright's Chromium when it is installed (`npx playwright-core install chromium`), and otherwise `$CHROME` or an installed Chrome. `SHOTS=<dir> npm test` keeps screenshots; `FAKE_AUDIO=1` renders sound without an output device.

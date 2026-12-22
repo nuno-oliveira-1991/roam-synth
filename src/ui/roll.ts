@@ -1,3 +1,4 @@
+import { snap } from '../scales.ts';
 import type { Loop, SeqNote } from '../sequencer.ts';
 import { STEPS_PER_BAR, stepsOf, withoutDoubles } from '../sequencer.ts';
 import { layout, noteName } from './keyboard.ts';
@@ -38,6 +39,8 @@ export class Roll {
   private readonly events: RollEvents;
   private loop: Loop | null = null;
   private low = 48;
+  private root = 0;
+  private scale = 'all notes';
   private keys = layout(48);
   private playhead: number | null = null;
   private drag: Drag | null = null;
@@ -64,6 +67,12 @@ export class Roll {
       this.keys = layout(low);
     }
     for (const n of this.selection) if (!loop.notes.includes(n)) this.selection.delete(n);
+    this.draw();
+  }
+
+  setScale(root: number, scale: string): void {
+    this.root = root;
+    this.scale = scale;
     this.draw();
   }
 
@@ -191,6 +200,10 @@ export class Roll {
     return best;
   }
 
+  private drawnPitch(x: number): number {
+    return snap(this.pitchAt(x), this.root, this.scale);
+  }
+
   private stepAt(y: number): number {
     return Math.max(0, Math.min(this.total - 1, Math.floor(y / this.row)));
   }
@@ -223,7 +236,7 @@ export class Roll {
     for (const k of this.keys) {
       if (k.black) continue;
       const x = Math.round(k.x * w);
-      g.fillStyle = k.note % 12 === 0 ? '#2a2a2a' : '#121212';
+      g.fillStyle = k.note % 12 === this.root ? '#2a2a2a' : '#121212';
       g.fillRect(x, 0, 1, h);
     }
     for (let s = 0; s <= total; s++) {
@@ -300,7 +313,7 @@ export class Roll {
     const hit = this.noteAt(x, y);
     const bar = Math.floor(step / STEPS_PER_BAR) + 1;
     const beat = Math.floor((step % STEPS_PER_BAR) / 4) + 1;
-    const at = `${noteName(hit?.note ?? this.pitchAt(x))} · ${bar}.${beat}.${(step % 4) + 1}`;
+    const at = `${noteName(hit?.note ?? (this.tool === 'draw' ? this.drawnPitch(x) : this.pitchAt(x)))} · ${bar}.${beat}.${(step % 4) + 1}`;
     return hit ? `${at} · ${hit.length} step${hit.length > 1 ? 's' : ''}` : at;
   }
 
@@ -369,7 +382,7 @@ export class Roll {
       if (this.selection.size) this.select([]);
       this.events.before();
       const step = this.stepAt(y);
-      const note: SeqNote = { step, length: Math.min(this.lastLength, this.total - step), note: this.pitchAt(x), velocity: 0.8 };
+      const note: SeqNote = { step, length: Math.min(this.lastLength, this.total - step), note: this.drawnPitch(x), velocity: 0.8 };
       loop.notes.push(note);
       this.drag = { mode: 'draw', note, y, stretched: false };
       this.events.preview(note.note);
@@ -381,7 +394,7 @@ export class Roll {
       this.events.hover(this.where(x, y));
       const d = this.drag;
       if (!d) {
-        const ghost = { note: this.pitchAt(x), step: this.stepAt(y) };
+        const ghost = { note: this.drawnPitch(x), step: this.stepAt(y) };
         if (ghost.note !== this.ghost?.note || ghost.step !== this.ghost?.step) {
           this.ghost = this.noteAt(x, y) ? null : ghost;
           this.draw();

@@ -36,7 +36,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
   color: inherit;
 }
@@ -82,6 +83,7 @@ input {
 
 .btn:focus-visible,
 input:focus-visible,
+select:focus-visible,
 .knob:focus-visible {
   outline: 1px dotted var(--fg);
   outline-offset: 1px;
@@ -219,21 +221,24 @@ input[type='range']::-moz-range-thumb {
   min-width: 0;
 }
 
-#preset-name {
+#preset-name,
+#place-name {
   min-width: 16ch;
+  white-space: nowrap;
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#preset-name.edited::after {
+#preset-name.edited::after,
+#place-name.edited::after {
   content: '*';
   color: var(--dim);
 }
 
 main {
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
+  grid-template-columns: 232px minmax(0, 1fr);
   min-height: 0;
 }
 
@@ -276,13 +281,60 @@ main {
   border-left-color: var(--fg);
 }
 
+.loop-on {
+  flex: none;
+  width: 18px;
+  margin-left: 7px;
+  padding: 0;
+  line-height: 16px;
+  background: none;
+  border: 1px solid transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.loop.has .loop-on {
+  color: var(--dim);
+}
+
+.loop-on:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: var(--line2);
+}
+
+.loop-on:disabled {
+  cursor: default;
+}
+
+.loop.on .loop-on,
+.loop.on .loop-on:hover {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+}
+
+.loop-level {
+  flex: none;
+  width: 34px !important;
+  opacity: 0;
+}
+
+.loop.has .loop-level {
+  opacity: 0.45;
+}
+
+.loop.on .loop-level,
+.loop:hover .loop-level {
+  opacity: 1;
+}
+
 .loop-pick {
   flex: 1;
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: baseline;
   min-width: 0;
-  padding: 1px 4px 1px 11px;
+  padding: 1px 6px 1px 6px;
   text-align: left;
   background: none;
   border: 0;
@@ -299,26 +351,15 @@ main {
   color: var(--fg);
 }
 
-.loop-n {
-  width: 1ch;
-  flex: none;
-}
-
-.loop.current .loop-n {
-  background: var(--fg);
-  color: var(--bg);
-  box-shadow: 0 0 0 2px var(--fg);
-}
-
-.loop.queued .loop-n {
+.loop.queued .loop-on {
   animation: queued 0.5s steps(2, start) infinite;
 }
 
 @keyframes queued {
   50% {
-    background: var(--fg);
-    color: var(--bg);
-    box-shadow: 0 0 0 2px var(--fg);
+    background: var(--faint);
+    color: var(--fg);
+    border-color: var(--fg);
   }
 }
 
@@ -336,7 +377,9 @@ main {
 }
 
 .loop-remove {
-  width: 22px;
+  flex: none;
+  width: 20px;
+  padding: 0;
   background: none;
   border: 0;
   color: var(--faint);
@@ -360,6 +403,85 @@ main {
   width: 0;
   background: var(--fg);
   pointer-events: none;
+}
+
+#places {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#place-list {
+  flex: 1;
+  min-height: 60px;
+  overflow-y: auto;
+}
+
+#place-list,
+#trip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.place .preset-kind {
+  width: 7ch;
+}
+
+.place.heading .preset-pick {
+  color: var(--fg);
+}
+
+.place.heading .preset-name::after {
+  content: ' →';
+}
+
+#trip {
+  border-top: 1px solid var(--line);
+  padding-bottom: 3px;
+}
+
+#trip-list {
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+.stop-n {
+  flex: none;
+  width: 2ch;
+  color: var(--faint);
+}
+
+.stop-bars {
+  flex: none;
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.stop-bars:hover {
+  color: var(--fg);
+}
+
+.place-foot {
+  padding: 5px 5px 6px;
+  border-top: 1px solid var(--line);
+}
+
+#place-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+#place-form {
+  padding: 0 7px;
+}
+
+#place-input {
+  width: 100%;
 }
 
 #browser {
@@ -514,9 +636,11 @@ main {
   width: 100%;
   height: 100%;
   color: var(--fg);
+  cursor: crosshair;
+  touch-action: none;
 }
 
-#tools {
+.tools {
   display: flex;
   align-items: center;
   gap: 11px;
@@ -531,8 +655,10 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
-#bars::before {
+#bars::before,
+#route-bars::before {
   content: 'bars';
+  align-self: center;
   color: var(--dim);
   margin-right: 6px;
 }
@@ -546,13 +672,21 @@ main {
   overflow-x: auto;
 }
 
-#macros {
-  display: flex;
-  gap: 4px;
+#shape {
+  display: grid;
+  align-content: space-evenly;
+  gap: 10px;
   padding-right: 18px;
   border-right: 1px solid var(--line);
   align-self: stretch;
-  align-items: center;
+}
+
+#macros,
+#mix {
+  display: grid;
+  grid-template-columns: repeat(4, 62px);
+  gap: 4px;
+  justify-items: center;
 }
 
 #deck {
@@ -649,6 +783,18 @@ main {
   text-align: center;
 }
 
+select {
+  background: var(--bg);
+  border: 0;
+  border-bottom: 1px solid var(--line2);
+  border-radius: 0;
+  padding: 0 2px;
+  color: var(--fg);
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+}
+
 #keyboard {
   position: relative;
   height: 56px;
@@ -689,6 +835,11 @@ main {
 .key.black::before {
   background: var(--bg);
   border: 1px solid var(--faint);
+}
+
+.key.out::before {
+  width: 3px;
+  height: 3px;
 }
 
 .key:hover::before {
@@ -735,12 +886,20 @@ main {
     display: none;
   }
 
-  #macros {
+  #places {
+    max-height: 420px;
+  }
+
+  #shape {
     border-right: 0;
     padding-right: 0;
   }
 
   #controls {
+    flex-wrap: wrap;
+  }
+
+  #keybar {
     flex-wrap: wrap;
   }
 

@@ -1,4 +1,5 @@
 import { clamp, type Patch, type Wave } from './patch.ts';
+import type { Strip } from './strip.ts';
 
 export interface Wiring {
   out: AudioNode;
@@ -38,10 +39,10 @@ export class Voice {
   readonly note: number;
   readonly velocity: number;
   readonly start: number;
-  readonly group: number;
+  readonly strip: Strip;
+  readonly seq: boolean;
   released: number | null = null;
   sustained = false;
-  seq = false;
   private patch: Patch;
   private baseCutoff = 0;
   private readonly filter: BiquadFilterNode;
@@ -58,15 +59,17 @@ export class Voice {
   private heldLevel = 0;
   private onEnd: () => void = () => {};
 
-  constructor(ctx: AudioContext, wiring: Wiring, patch: Patch, group: number, note: number, velocity: number, color: number, toneMult: number, time: number, from: number | null) {
+  constructor(ctx: BaseAudioContext, strip: Strip, seq: boolean, patch: Patch, note: number, velocity: number, time: number, from: number | null) {
+    const wiring = seq ? strip.seq : strip.live;
     this.note = note;
     this.velocity = velocity;
     this.start = time;
-    this.group = group;
+    this.strip = strip;
+    this.seq = seq;
     this.patch = patch;
     this.wiring = wiring;
     const f = hz(note);
-    this.bFreq = f * 2 ** patch.octaveB;
+    this.bFreq = f * 2 ** (patch.octaveB + patch.tuneB / 12);
 
     this.filter = ctx.createBiquadFilter();
     wiring.filterLfo.connect(this.filter.detune);
@@ -78,7 +81,10 @@ export class Voice {
     const osc = (freq: number, drift: number): Osc => {
       const o = ctx.createOscillator();
       o.frequency.value = freq;
-      if (glideFrom !== 1) {
+      if (patch.pitchEnv !== 0) {
+        o.frequency.setValueAtTime(freq * 2 ** (patch.pitchEnv / 12), time);
+        o.frequency.setTargetAtTime(freq, time, patch.pitchDecay / 4);
+      } else if (glideFrom !== 1) {
         o.frequency.setValueAtTime(freq * glideFrom, time);
         o.frequency.exponentialRampToValueAtTime(freq, time + patch.glide);
       }
@@ -103,9 +109,9 @@ export class Voice {
     n.connect(this.noise).connect(this.filter);
     this.sources.push(n);
 
-    this.apply(color, toneMult, null);
+    this.apply(strip.color, strip.toneMult, null);
 
-    this.peak = 0.16 * (0.35 + 0.65 * velocity);
+    this.peak = 0.16 * patch.gain * (0.35 + 0.65 * velocity);
     const attack = Math.max(0.002, patch.attack);
     const amp = this.amp.gain;
     amp.setValueAtTime(0, time);
@@ -144,8 +150,8 @@ export class Voice {
     this.amp.gain.setTargetAtTime(this.peak * patch.sustain, now, patch.decay / 3);
   }
 
-  refresh(color: number, toneMult: number, now: number): void {
-    this.apply(color, toneMult, now);
+  refresh(now: number): void {
+    this.apply(this.strip.color, this.strip.toneMult, now);
   }
 
   release(at: number, force = false): void {
@@ -189,13 +195,13 @@ export class Voice {
     put(this.filter.Q, p.resonance, now);
     this.baseCutoff = p.cutoff * 2 ** (((this.note - 60) / 12) * p.keyTrack);
     put(this.filter.frequency, clamp(this.baseCutoff * toneMult, 30, 18000), now);
-    put(this.a.level.gain, Math.cos((mix * Math.PI) / 2) * WEIGHT[p.oscA], now);
-    put(this.b.level.gain, Math.sin((mix * Math.PI) / 2) * WEIGHT[p.oscB], now);
-    put(this.sub.level.gain, p.sub * 0.7, now);
+    put(this.a.level.gain, Math.cos((mix * Math.PI) / 2) * WEIGHT[p.oscA] * p.body, now);
+    put(this.b.level.gain, Math.sin((mix * Math.PI) / 2) * WEIGHT[p.oscB] * p.body, now);
+    put(this.sub.level.gain, p.sub * 0.7 * p.body, now);
     put(this.a.osc.detune, this.a.drift * p.drift - spread / 2, now);
     put(this.b.osc.detune, this.b.drift * p.drift + spread / 2, now);
     put(this.sub.osc.detune, this.sub.drift * p.drift, now);
-    put(this.noise.gain, p.noise * 0.6, now);
+    put(this.noise.gain, p.noise * (0.6 + 1.2 * (1 - p.body)), now);
     put(this.fm.gain, p.fm > 0.001 ? p.fm ** 2 * 6 * this.bFreq : 0, now);
   }
 

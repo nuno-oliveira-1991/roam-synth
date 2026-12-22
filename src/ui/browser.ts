@@ -8,8 +8,12 @@ const FILTERS: { id: Filter; label: string; help: string }[] = [
   { id: 'keys', label: 'keys', help: 'played sounds that fall away' },
   { id: 'pad', label: 'pads', help: 'long held sounds' },
   { id: 'texture', label: 'textures', help: 'noisy, echoing, odd' },
+  { id: 'hit', label: 'hits', help: 'drums, bells and shakers' },
+  { id: 'nature', label: 'nature', help: 'wind, water, birds and insects' },
   { id: 'user', label: 'mine', help: 'presets you saved' },
 ];
+
+const KIND: Record<Category, string> = { keys: 'keys', pad: 'pad', texture: 'tex', hit: 'hit', nature: 'nat', user: 'mine' };
 
 export interface BrowserEvents {
   pick: (preset: Preset) => void;
@@ -117,7 +121,7 @@ export class Browser {
       pick.innerHTML = `<span class="preset-kind"></span><span class="preset-name"></span>`;
       const kind = pick.querySelector('.preset-kind');
       const name = pick.querySelector('.preset-name');
-      if (kind) kind.textContent = p.category === 'pad' ? 'pad' : p.category === 'texture' ? 'tex' : p.category;
+      if (kind) kind.textContent = KIND[p.category];
       if (name) name.textContent = p.name;
       pick.title = `play ${p.name} on the current loop`;
       pick.addEventListener('click', () => this.events.pick(p));

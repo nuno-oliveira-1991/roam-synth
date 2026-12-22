@@ -1,11 +1,17 @@
-import type { Activity } from '../audio/engine.ts';
 import type { Macros } from '../audio/patch.ts';
 import { noise3 } from './noise.ts';
 
 export interface Scene {
   macros: Macros;
   level: number;
-  notes: Activity[];
+  hills: Hill[];
+}
+
+export interface Hill {
+  x: number;
+  y: number;
+  height: number;
+  width: number;
 }
 
 type Edge = 0 | 1 | 2 | 3;
@@ -18,6 +24,7 @@ export class Contour {
   private readonly canvas: HTMLCanvasElement;
   private readonly g: CanvasRenderingContext2D;
   private readonly read: () => Scene;
+  private readonly over: (g: CanvasRenderingContext2D, width: number, height: number) => void;
   private field = new Float32Array(0);
   private cols = 0;
   private rows = 0;
@@ -27,12 +34,13 @@ export class Contour {
   private animated = true;
   private ink = '#fff';
 
-  constructor(canvas: HTMLCanvasElement, read: () => Scene) {
+  constructor(canvas: HTMLCanvasElement, read: () => Scene, over: (g: CanvasRenderingContext2D, width: number, height: number) => void) {
     this.canvas = canvas;
     const g = canvas.getContext('2d');
     if (!g) throw new Error('no 2d canvas');
     this.g = g;
     this.read = read;
+    this.over = over;
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
     this.loop = this.loop.bind(this);
@@ -73,7 +81,7 @@ export class Contour {
   }
 
   private draw(): void {
-    const { macros, level, notes } = this.read();
+    const { macros, level, hills } = this.read();
     const { cols, rows, field } = this;
     const w = (cols - 1) * CELL;
     const h = (rows - 1) * CELL;
@@ -83,17 +91,14 @@ export class Contour {
     const amp = 0.1 + macros.motion * 0.12 + level * 0.6;
     const freq = 0.9 + macros.color * 1.3;
     const octaves = 2 + Math.round(macros.color * 1.5);
-    const bumps = notes.map((n) => ({
-      u: ((n.note - 60) / 30) * aspect * 0.8,
-      v: Math.sin(n.note * 12.9898) * 0.35,
-      a: 0.45 * n.amount,
-    }));
+    const base = hills.length ? 0.4 : 1;
+    const bumps = hills.map((b) => ({ u: (b.x * 2 - 1) * aspect, v: b.y * 2 - 1, a: b.height, k: 1 / (b.width * b.width) }));
 
     for (let j = 0; j < rows; j++) {
       const v = (j / (rows - 1)) * 2 - 1;
       for (let i = 0; i < cols; i++) {
         const u = ((i / (cols - 1)) * 2 - 1) * aspect;
-        let f = Math.exp(-((u * u) / (sx * sx) + (v * v) / (sy * sy)));
+        let f = base * Math.exp(-((u * u) / (sx * sx) + (v * v) / (sy * sy)));
         let a = amp;
         let q = freq;
         for (let o = 0; o < octaves; o++) {
@@ -104,7 +109,7 @@ export class Contour {
         for (const b of bumps) {
           const du = u - b.u;
           const dv = v - b.v;
-          f += b.a * Math.exp(-(du * du + dv * dv) * 9);
+          f += b.a * Math.exp(-(du * du + dv * dv) * b.k);
         }
         field[j * cols + i] = f;
       }
@@ -127,6 +132,8 @@ export class Contour {
       g.stroke();
     }
     g.globalAlpha = 1;
+    const box = this.canvas.getBoundingClientRect();
+    this.over(g, box.width, box.height);
   }
 
   private trace(level: number): void {

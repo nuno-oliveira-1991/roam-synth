@@ -10,24 +10,25 @@
   <body>
     <div id="app">
       <header class="bar">
-        <span class="brand" title="roam synth · a synth with eight loops, each with its own sound">roam synth</span>
-        <button id="play" type="button" class="btn" title="play the current loop from the top, or stop · space">▶</button>
-        <button id="rec" type="button" class="btn" title="record what you play into the loop as it goes round, on the nearest step · r">rec</button>
-        <button id="click" type="button" class="btn" title="a metronome while the loop plays">click</button>
+        <span class="brand" title="roam synth · eight loops that play together, places to keep them in, and a map to roam">roam synth</span>
+        <button id="play" type="button" class="btn" title="play the loops that are on from the top, or stop · space">▶</button>
+        <button id="rec" type="button" class="btn" title="record what you play into the current loop as it goes round, on the nearest step · r">rec</button>
+        <button id="click" type="button" class="btn" title="a metronome while the loops play">click</button>
         <label class="field" title="tempo, in beats a minute">bpm <input id="bpm" type="number" min="30" max="240" step="1" title="tempo, in beats a minute · 30 to 240" /></label>
         <span class="sep"></span>
         <div class="seg" id="views">
-          <button type="button" class="btn" data-view="roll" title="the loop's notes, to draw and edit">roll</button>
-          <button type="button" class="btn" data-view="map" title="a contour map that moves with the sound">map</button>
+          <button type="button" class="btn" data-view="roll" title="the current loop's notes, to draw and edit · m">roll</button>
+          <button type="button" class="btn" data-view="map" title="the loops on a map: walk among them and hear what is near · m">map</button>
         </div>
         <span class="grow"></span>
         <div class="nav">
-          <button id="prev" type="button" class="btn" title="the previous preset on the current loop · ←">‹</button>
-          <span id="preset-name"></span>
-          <button id="next" type="button" class="btn" title="the next preset on the current loop · →">›</button>
+          <button id="place-prev" type="button" class="btn" title="travel to the place before, at the next bar · ,">‹</button>
+          <span id="place-name"></span>
+          <button id="place-next" type="button" class="btn" title="travel to the next place, at the next bar · .">›</button>
         </div>
         <span class="grow"></span>
         <span id="midi" class="dim">midi</span>
+        <button id="tape" type="button" class="btn" title="record everything you hear to a wav file · click again to stop and keep it">tape</button>
         <label class="field" title="output level">vol <input id="volume" type="range" min="0" max="100" title="output level" /></label>
       </header>
 
@@ -35,14 +36,45 @@
         <aside id="side">
           <section id="loops">
             <div class="side-head">
-              <span class="dim" title="eight loops, each with its own notes and its own sound">loops</span>
+              <span class="dim" title="eight loops, each with its own notes, sound and loudness · all that are on play together">loops</span>
               <span class="grow"></span>
-              <button id="chain" type="button" class="btn" title="play every loop with notes in turn, each when the one before comes round">chain</button>
+              <button id="chain" type="button" class="btn" title="play the loops one at a time, in turn, instead of together">chain</button>
             </div>
             <ol id="loop-list"></ol>
           </section>
-          <section id="browser" aria-label="presets">
-            <div class="side-head"><span class="dim" title="sounds for the current loop">sounds</span></div>
+          <div class="side-head">
+            <div class="seg" id="sides">
+              <button type="button" class="btn" data-side="places" title="places: whole songs of eight loops to travel between">places</button>
+              <button type="button" class="btn" data-side="sounds" title="sounds for the current loop">sounds</button>
+            </div>
+          </div>
+          <section id="places" aria-label="places">
+            <ul id="place-list"></ul>
+            <div id="trip">
+              <div class="side-head">
+                <span class="dim" title="a trip: places to pass through in order, each for some bars · + on a place adds it">trip</span>
+                <span class="grow"></span>
+                <button id="travel" type="button" class="btn">travel</button>
+              </div>
+              <ol id="trip-list"></ol>
+            </div>
+            <div class="place-foot">
+              <div id="place-actions">
+                <button id="place-new" type="button" class="btn" title="go to a new, empty place · changes to this one are kept">new</button>
+                <button id="place-save" type="button" class="btn" title="keep these loops as a place of your own, under a new name">save as</button>
+                <button id="place-rename" type="button" class="btn" title="rename this place of yours">rename</button>
+                <button id="wav" type="button" class="btn" title="make a wav file of one whole round of the loops that are on · it loops without a seam, for a game or a film">wav</button>
+                <button id="stems" type="button" class="btn" title="make a wav file of each loop that is on, all the same length, to mix in a game engine or a daw">stems</button>
+                <button id="place-export" type="button" class="btn" title="keep this place as a file, to back up or share">export</button>
+                <button id="place-import" type="button" class="btn" title="open a place from a file">import</button>
+                <input id="place-file" type="file" accept=".json,application/json" title="a place file" hidden />
+              </div>
+              <form id="place-form" hidden>
+                <input id="place-input" placeholder="name" maxlength="40" autocomplete="off" title="a name for the place · enter keeps it, esc cancels" />
+              </form>
+            </div>
+          </section>
+          <section id="browser" aria-label="presets" hidden>
             <input id="search" type="search" placeholder="search" autocomplete="off" title="find presets by name or kind" />
             <div id="chips" role="toolbar" aria-label="filter presets"></div>
             <ul id="presets"></ul>
@@ -58,10 +90,10 @@
         <section id="stage">
           <div id="view">
             <canvas id="roll" aria-label="loop" data-tool="draw"></canvas>
-            <canvas id="contour" aria-hidden="true"></canvas>
+            <canvas id="contour" aria-label="map" data-tool="walk"></canvas>
           </div>
 
-          <div id="tools">
+          <div id="tools" class="tools">
             <div class="seg" id="tool">
               <button type="button" class="btn" data-tool="draw" title="draw · click to add a note, drag down to make it longer; click a note to remove it, drag it to move it, drag its lower edge to resize · shift-drag lassoes · b">draw</button>
               <button type="button" class="btn" data-tool="lasso" title="lasso · drag round notes to select them (shift adds), then drag them, ↑ ↓ ← → to nudge, ⌫ to delete, ⌘c ⌘v to copy · v">lasso</button>
@@ -70,14 +102,28 @@
             <button id="delete" type="button" class="btn" title="remove the selected notes · ⌫" disabled>delete</button>
             <span class="sep"></span>
             <div class="seg" id="bars"></div>
-            <button id="dup" type="button" class="btn" title="copy the current loop, notes and sound, into the next empty loop and go there">dup</button>
+            <button id="dup" type="button" class="btn" title="copy the current loop, notes and sound, into the next empty loop, go there and play the copy in its place">dup</button>
             <button id="undo" type="button" class="btn" title="take back the last change to the notes · ⌘z">undo</button>
             <span class="grow"></span>
             <span id="where" class="dim"></span>
           </div>
 
+          <div id="map-tools" class="tools" hidden>
+            <button id="roam" type="button" class="btn" title="roam: hear each loop by how near you are to it on the map · n">roam</button>
+            <span class="sep"></span>
+            <div class="seg" id="map-tool">
+              <button type="button" class="btn" data-tool="walk" title="walk · drag on the map to go there, or use the arrow keys · drag a loop to move it, click it to edit it, shift-click to turn it on or off · b">walk</button>
+              <button type="button" class="btn" data-tool="route" title="route · draw a way round the map; while the loops play you walk it, and back to its start · v">route</button>
+            </div>
+            <div class="seg" id="route-bars"></div>
+            <button id="route-clear" type="button" class="btn" title="forget the route and stay where you are">clear</button>
+          </div>
+
           <div id="controls">
-            <div id="macros"></div>
+            <div id="shape">
+              <div id="macros"></div>
+              <div id="mix"></div>
+            </div>
             <div id="deck"></div>
           </div>
 
@@ -88,6 +134,15 @@
               <button id="oct-up" type="button" class="btn" title="the keyboard an octave up · x">+</button>
             </div>
             <button id="hold" type="button" class="btn" title="keep notes ringing after you let go, like a sustain pedal">hold</button>
+            <span class="sep"></span>
+            <select id="root" title="the home note of the scale"></select>
+            <select id="scale"></select>
+            <span class="grow"></span>
+            <div class="nav">
+              <button id="prev" type="button" class="btn" title="the previous preset on the current loop · ←">‹</button>
+              <span id="preset-name"></span>
+              <button id="next" type="button" class="btn" title="the next preset on the current loop · →">›</button>
+            </div>
           </div>
           <div id="keyboard" aria-label="keyboard"></div>
         </section>
