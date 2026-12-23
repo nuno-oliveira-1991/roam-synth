@@ -1,6 +1,6 @@
 import { PLACES, type Place } from './places.ts';
-import { cleanSong, emptySong, has, type Song } from './sequencer.ts';
-import { FIRST, STOP_CHOICES, type Saved } from './store.ts';
+import { cleanSong, emptySong, type Song } from './sequencer.ts';
+import { FIRST, STOP_CHOICES, type Saved, type Stop } from './store.ts';
 
 const UNTITLED = 'untitled';
 
@@ -20,16 +20,18 @@ export const songOf = (place: Place): Song => cleanSong(structuredClone(place.so
 export const untitled = (): Place => ({ id: '', name: UNTITLED, kind: 'mine', song: emptySong(FIRST) });
 
 export class Atlas {
-  heading: Place | null = null;
   travelling = false;
-  stop = 0;
-  private headingStop: number | null = null;
+  private bound: Place | null = null;
+  private leaving = false;
+  private at: Stop | null = null;
+  private next = 0;
   private discard = false;
   private readonly state: Saved;
 
   constructor(state: Saved) {
     this.state = state;
-    this.hold(state.song);
+    const reworked = !state.edited && this.edited(state.song);
+    this.hold(reworked ? songOf(this.here) : state.song);
   }
 
   all(): Place[] {
@@ -45,34 +47,67 @@ export class Atlas {
   }
 
   get name(): string {
-    return this.find(this.state.placeId)?.name ?? UNTITLED;
+    return this.here.name;
   }
 
-  hold(song: Song): void {
-    const mine = this.mine;
-    if (mine) mine.song = song;
+  get heading(): Place | null {
+    if (this.bound || !this.leaving) return this.bound;
+    return this.find(this.ahead?.id ?? '') ?? null;
+  }
+
+  get stop(): number | null {
+    return this.travelling && this.at ? this.state.trip.indexOf(this.at) : null;
   }
 
   edited(song: Song): boolean {
-    if (this.mine) return false;
-    const from = this.find(this.state.placeId);
-    return from ? print(song) !== print(songOf(from)) : song.loops.some(has);
+    return !this.mine && !this.discard && print(song) !== print(songOf(this.here));
   }
 
-  head(place: Place): Song {
-    this.heading = place;
-    this.headingStop = null;
-    return songOf(place);
+  go(place: Place): void {
+    const stop = this.travelling ? this.state.trip.findIndex((s) => s.id === place.id) : -1;
+    this.bound = place;
+    this.leaving = false;
+    this.travelling = stop >= 0;
+    if (stop >= 0) this.next = stop;
   }
 
-  arrive(left: Song): void {
-    if (this.mine) this.hold(left);
-    else if (!this.discard && this.edited(left)) this.add(this.name, left);
+  setOut(from?: number): void {
+    const { trip } = this.state;
+    if (!trip.length) return;
+    const here = from === undefined ? trip.findIndex((s) => s.id === this.state.placeId) : -1;
+    this.travelling = true;
+    this.bound = null;
+    this.leaving = here < 0;
+    if (here < 0) this.next = from ?? 0;
+    else this.reach(here);
+  }
+
+  end(): void {
+    this.travelling = false;
+    this.leaving = false;
+  }
+
+  onward(bars: number): boolean {
+    const stayed = bars > 0 && bars >= (this.at?.bars ?? 0);
+    if (this.travelling && stayed && !this.bound && this.ahead !== this.at) this.leaving = true;
+    return this.heading !== null;
+  }
+
+  arrive(left: Song): Song {
+    const { placeId } = this.state;
+    if (this.edited(left)) {
+      const kept = this.add(this.name, left);
+      if (this.bound?.id !== placeId) this.swap(placeId, kept.id);
+    }
+    const place = this.heading ?? untitled();
+    if (this.travelling) this.reach(this.next);
+    else this.at = null;
+    this.bound = null;
+    this.leaving = false;
     this.discard = false;
-    this.state.placeId = this.heading?.id ?? '';
-    if (this.headingStop !== null) this.stop = this.headingStop;
-    this.heading = null;
-    this.headingStop = null;
+    this.state.placeId = place.id;
+    this.hold(songOf(place));
+    return this.state.song;
   }
 
   add(name: string, song: Song): Place {
@@ -81,22 +116,28 @@ export class Atlas {
     return place;
   }
 
-  keep(name: string, song: Song): void {
-    const was = this.mine;
-    if (was) was.song = structuredClone(song);
-    this.state.placeId = this.add(name, song).id;
+  keep(name: string, song: Song, mine?: Place): void {
+    if (song !== this.state.song) {
+      const kept = this.state.places.find((p) => p.song === song);
+      if (kept && kept !== mine) this.rename(kept, name);
+      else this.add(name, structuredClone(song));
+      return;
+    }
+    const place = this.add(name, song);
+    if (mine) mine.song = structuredClone(song);
+    else this.swap(this.state.placeId, place.id);
+    this.state.placeId = place.id;
   }
 
-  rename(name: string): void {
-    const mine = this.mine;
-    if (mine && name !== mine.name) mine.name = this.unused(name);
+  rename(place: Place, name: string): void {
+    place.name = this.unused(name, place);
   }
 
   remove(id: string): boolean {
     const here = id === this.state.placeId;
     this.state.places = this.state.places.filter((p) => p.id !== id);
-    this.state.trip = this.state.trip.filter((s) => s.id !== id);
-    this.settleTrip();
+    this.take((s) => s.id === id);
+    if (this.bound?.id === id) this.bound = null;
     if (here) {
       this.state.placeId = '';
       this.discard = true;
@@ -116,9 +157,8 @@ export class Atlas {
   }
 
   dropStop(i: number): void {
-    this.state.trip = this.state.trip.filter((_, k) => k !== i);
-    if (i < this.stop) this.stop--;
-    this.settleTrip();
+    const gone = this.state.trip[i];
+    this.take((s) => s === gone);
   }
 
   longer(i: number): void {
@@ -126,39 +166,41 @@ export class Atlas {
     if (stop) stop.bars = STOP_CHOICES.find((b) => b > stop.bars) ?? STOP_CHOICES[0];
   }
 
-  setOut(from?: number): Song | null {
-    if (!this.state.trip.length) return null;
-    this.travelling = true;
-    const here = this.state.trip.findIndex((s) => s.id === this.state.placeId);
-    if (from === undefined && here >= 0) {
-      this.stop = here;
-      return null;
-    }
-    return this.toStop(from ?? 0);
+  private get here(): Place {
+    return this.find(this.state.placeId) ?? untitled();
   }
 
-  onward(bars: number): Song | null {
+  private get ahead(): Stop | undefined {
+    return this.state.trip[this.next] ?? this.state.trip[0];
+  }
+
+  private hold(song: Song): void {
+    this.state.song = song;
+    const mine = this.mine;
+    if (mine) mine.song = song;
+  }
+
+  private reach(i: number): void {
     const { trip } = this.state;
-    const here = trip[this.stop];
-    if (!this.travelling || !here || trip.length < 2 || bars < here.bars) return null;
-    return this.toStop((this.stop + 1) % trip.length);
+    this.at = trip[i] ?? trip[0] ?? null;
+    this.next = this.at ? trip.indexOf(this.at) + 1 : 0;
   }
 
-  private toStop(i: number): Song | null {
-    const place = this.find(this.state.trip[i]?.id ?? '');
-    if (!place) return null;
-    const song = this.head(place);
-    this.headingStop = i;
-    return song;
+  private take(out: (s: Stop) => boolean): void {
+    const { trip } = this.state;
+    if (this.ahead && out(this.ahead)) this.leaving = false;
+    this.next -= trip.slice(0, this.next).filter(out).length;
+    this.state.trip = trip.filter((s) => !out(s));
+    if (!this.state.trip.length) this.end();
   }
 
-  private settleTrip(): void {
-    if (this.stop >= this.state.trip.length) this.stop = 0;
-    if (!this.state.trip.length) this.travelling = false;
+  private swap(from: string, to: string): void {
+    if (!this.at) return;
+    for (const s of this.state.trip) if (s.id === from) s.id = to;
   }
 
-  private unused(name: string): string {
-    const names = new Set(this.state.places.map((p) => p.name).concat(PLACES.map((p) => p.name)));
+  private unused(name: string, but?: Place): string {
+    const names = new Set(this.all().filter((p) => p !== but).map((p) => p.name));
     if (name !== UNTITLED && !names.has(name)) return name;
     for (let n = name === UNTITLED ? 1 : 2; ; n++) if (!names.has(`${name} ${n}`)) return `${name} ${n}`;
   }

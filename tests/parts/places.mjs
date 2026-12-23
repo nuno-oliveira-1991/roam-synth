@@ -69,6 +69,10 @@ export default async function places({ page, step }) {
   await page.setInputFiles('#place-file', await file.path().then(async (p) => ({ name: 'far-oasis.roam.json', mimeType: 'application/json', buffer: (await import('node:fs')).readFileSync(p) })));
   await page.waitForFunction(() => document.querySelector('#place-name')?.textContent === 'far oasis 2');
   assert.equal(await page.inputValue('#bpm'), '77');
+  await page.click('#place-rename');
+  await page.fill('#place-input', 'far oasis');
+  await page.press('#place-input', 'Enter');
+  assert.equal(await page.textContent('#place-name'), 'far oasis 2');
   page.on('dialog', (d) => d.accept());
   await page.locator('.place.current .remove').click();
   await page.waitForFunction(() => window.roam.state.placeId === '');
@@ -92,25 +96,6 @@ export default async function places({ page, step }) {
   assert.equal(await page.evaluate(() => window.roam.seq.playing && window.roam.engine.leaving.length > 0), true);
   assert.equal(await page.inputValue('#bpm'), '56');
   await page.keyboard.press('Space');
-
-  step('a trip plays its places in order and comes round');
-  await page.keyboard.press('Escape');
-  for (const id of ['space:low orbit', 'desert:mirage']) await page.click(`.place[data-id="${id}"] .star`);
-  await page.locator('.stop').first().locator('.stop-bars').click();
-  assert.deepEqual(await page.evaluate(() => window.roam.state.trip.map((s) => s.bars)), [16, 8]);
-  await page.evaluate(() => {
-    for (const s of window.roam.state.trip) s.bars = 1;
-  });
-  await page.click('#travel');
-  await page.waitForFunction(() => window.roam.state.placeId === 'space:low orbit');
-  assert.equal(await page.evaluate(() => window.roam.seq.playing), true);
-  const hurry = () => page.evaluate(() => (window.roam.seq.song.bpm = 240));
-  await hurry();
-  await page.waitForFunction(() => window.roam.state.placeId === 'desert:mirage', null, { timeout: 8000 });
-  await hurry();
-  await page.waitForFunction(() => window.roam.state.placeId === 'space:low orbit', null, { timeout: 8000 });
-  await page.keyboard.press('Escape');
-  assert.equal(await page.evaluate(() => window.roam.atlas.travelling || window.roam.seq.playing), false);
 
   step('a save from before places still loads, with only its current loop on');
   await page.goto('about:blank');

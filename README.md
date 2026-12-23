@@ -69,11 +69,11 @@ The **roll** shows the current loop over the keyboard: each column sits above it
 
 A place is a whole song: eight loops with their sounds, the tempo, the scale and the map. Twelve come with the synth: desert, jungle, ancient, space and water. Clicking one travels there: at the next bar when playing, while the old place rings out.
 
-**Changes are never lost.** In a place of your own, everything you do is kept as you do it. A factory place stays as it was: change one and leave, and your version is kept beside it (*canopy 2*). A * after the name says it has changed. Turning loops on and off and walking are playing, not changes.
+**Changes are never lost.** In a place of your own, everything you do is kept as you do it. A factory place stays as it was: change one and leave, and your version is kept beside it (*canopy 2*). An empty place you changed is kept too, even with only its sounds shaped (*untitled 1*). A * after the name says it has changed. Turning loops on and off and walking are playing, not changes.
 
 **new** goes to an empty place, **save as** keeps this one under a new name, **rename** and × are for your own. **export** and **import** keep a place as a file, to back up or share.
 
-**A trip** is an itinerary: + on a place adds it, the bars say how long to stay (click for 4, 8, 16 or 32), and **travel** sets out, from place to place and round again. Click a stop to travel on from there.
+**A trip** is an itinerary: + on a place adds it, the bars say how long to stay (click for 4, 8, 16 or 32), and **travel** sets out, from place to place and round again. Click a stop to travel on from there. Change a factory place on a trip, and the trip comes round to your version of it.
 
 ## The map
 
@@ -151,7 +151,7 @@ src/
     noise.ts        3d gradient noise
     dom.ts          small helpers for elements
 tests/smoke.test.mjs   starts the synth and plays the parts, several at a time
-tests/parts/           keys, loops, layers, places, roam, export, levels, screens
+tests/parts/           keys, loops, layers, places, kept, trips, roam, export, levels, screens
 ```
 
 There are four reverb rooms (0.8, 3, 6 and 10 seconds), shared by all loops and opened only when a sound needs them; **room** blends the two nearest. Travelling gives the new place fresh strips, and the old ones close once they have rung out.

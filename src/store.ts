@@ -27,6 +27,7 @@ export interface Saved {
   song: Song;
   side: Side;
   placeId: string;
+  edited: boolean;
   places: Place[];
   trip: Stop[];
 }
@@ -46,6 +47,7 @@ export const DEFAULTS: Saved = {
   song: emptySong(FIRST),
   side: 'places',
   placeId: '',
+  edited: false,
   places: [],
   trip: [],
 };
@@ -100,6 +102,7 @@ export function load(): Saved {
     : FIRST;
   const places = cleanPlaces(r.places);
   const known = new Set([...PLACES, ...places].map((p) => p.id));
+  const placeId = typeof r.placeId === 'string' && known.has(r.placeId) ? r.placeId : '';
   return {
     starred: Array.isArray(r.starred) ? r.starred.filter((s): s is string => typeof s === 'string') : [],
     user,
@@ -108,7 +111,8 @@ export function load(): Saved {
     low: Math.round(num(r.low, DEFAULTS.low, 24, 72) / 12) * 12,
     song: cleanSong(r.song, fallback),
     side: r.side === 'sounds' ? 'sounds' : 'places',
-    placeId: typeof r.placeId === 'string' && known.has(r.placeId) ? r.placeId : '',
+    placeId,
+    edited: r.edited !== false || placeId !== r.placeId,
     places,
     trip: cleanTrip(r.trip, known),
   };

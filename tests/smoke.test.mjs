@@ -27,7 +27,7 @@ const browser = await chromium.launch({ headless: true, args }).catch((e) => {
   if (!exe) throw e;
   return chromium.launch({ headless: true, args, executablePath: exe });
 });
-const names = ['keys', 'loops', 'layers', 'places', 'roam', 'export', 'levels', 'screens'];
+const names = ['keys', 'loops', 'layers', 'places', 'kept', 'trips', 'roam', 'export', 'levels', 'screens'];
 const asked = process.argv.slice(2);
 const parts = asked.length ? asked : names;
 const AT_ONCE = Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 3)));

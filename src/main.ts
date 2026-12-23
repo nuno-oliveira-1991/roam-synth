@@ -9,7 +9,7 @@ import { download } from './audio/wav.ts';
 import { startMidi } from './midi.ts';
 import { soundOf, type Place } from './places.ts';
 import { SCALES, snap } from './scales.ts';
-import { BAR_CHOICES, has, MIX, ROUTE_CHOICES, Sequencer, youAt, type Mix, type SeqNote, type Song, type Sound } from './sequencer.ts';
+import { BAR_CHOICES, has, MIX, ROUTE_CHOICES, Sequencer, youAt, type Mix, type SeqNote, type Sound } from './sequencer.ts';
 import { cleanPlace, load, save, type Saved, type Side, type View } from './store.ts';
 import { Browser } from './ui/browser.ts';
 import { Deck } from './ui/deck.ts';
@@ -40,17 +40,21 @@ const all = (): Preset[] => [...FACTORY, ...userPresets];
 engine.setVolume(state.volume);
 
 let saveTimer = 0;
+function write(): void {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  state.edited = atlas.edited(seq.song);
+  save({ ...state, user: userPresets });
+}
 function persist(): void {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    atlas.hold(seq.song);
+    write();
     showPlace();
-    save({ ...state, user: userPresets });
   }, 200);
 }
 window.addEventListener('pagehide', () => {
-  atlas.hold(seq.song);
-  save({ ...state, user: userPresets });
+  if (saveTimer) write();
 });
 
 const seqTimers = new Set<number>();
@@ -90,7 +94,8 @@ const seq = new Sequencer(state.song, {
     if (seq.song.roam) listen(strolling() ? seq.song.you : youAt(seq.song, step), time, seq.stepTime);
   },
   onward: (bars) => atlas.onward(bars),
-  arrive: (left, time) => arrive(left, time),
+  arrive: (left) => atlas.arrive(left),
+  arrived: (time) => arrived(time),
   stopAll: () => {
     engine.stopSequenced();
     darken();
@@ -660,22 +665,16 @@ function showPlace(): void {
   travelBtn.classList.toggle('active', atlas.travelling);
   travelBtn.disabled = !state.trip.length;
   travelBtn.title = atlas.travelling ? 'end the trip and stay here' : 'set out on the trip: play each place for its bars, then travel on, round and round';
-  placeList.update({ places: atlas.all(), current: state.placeId, heading: atlas.heading?.id ?? null, trip: state.trip, at: atlas.travelling ? atlas.stop : null });
+  placeList.update({ places: atlas.all(), current: state.placeId, heading: atlas.heading?.id ?? null, trip: state.trip, at: atlas.stop });
 }
 
 function go(place: Place): void {
-  if (atlas.travelling) {
-    const i = state.trip.findIndex((s) => s.id === place.id);
-    if (i < 0) atlas.travelling = false;
-    else atlas.stop = i;
-  }
-  seq.travel(atlas.head(place));
+  atlas.go(place);
+  seq.travel();
   showPlace();
 }
 
-function arrive(left: Song, time: number): void {
-  atlas.arrive(left);
-  state.song = seq.song;
+function arrived(time: number): void {
   walkKeys.clear();
   darken();
   engine.leave(time);
@@ -692,14 +691,14 @@ function arrive(left: Song, time: number): void {
 }
 
 function setOut(from?: number): void {
-  const song = atlas.setOut(from);
-  if (song) seq.travel(song);
+  atlas.setOut(from);
+  seq.travel();
   if (!seq.playing && atlas.travelling) toggle();
   showPlace();
 }
 
 travelBtn.addEventListener('click', () => {
-  if (atlas.travelling) atlas.travelling = false;
+  if (atlas.travelling) atlas.end();
   else setOut();
   showPlace();
 });
@@ -737,8 +736,15 @@ placeInput.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeName();
 });
 placeInput.addEventListener('blur', () => setTimeout(closeName, 150));
-$('#place-save').addEventListener('click', () => askName('', (n) => atlas.keep(n, seq.song)));
-renameBtn.addEventListener('click', () => askName(atlas.name, (n) => atlas.rename(n)));
+$('#place-save').addEventListener('click', () => {
+  const { song } = seq;
+  const { mine } = atlas;
+  askName('', (n) => atlas.keep(n, song, mine));
+});
+renameBtn.addEventListener('click', () => {
+  const { mine } = atlas;
+  if (mine) askName(mine.name, (n) => atlas.rename(mine, n));
+});
 
 const slug = (s: string): string => s.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'roam';
 
@@ -756,8 +762,9 @@ placeFile.addEventListener('change', () => {
     .then((text) => cleanPlace(JSON.parse(text)))
     .catch(() => null)
     .then((place) => {
-      if (place) go(atlas.add(place.name, place.song));
-      else alert(`${file.name} is not a place`);
+      if (!place) return alert(`${file.name} is not a place`);
+      go(atlas.add(place.name, place.song));
+      persist();
     });
 });
 
@@ -948,7 +955,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Escape' && selected) roll.deselect();
   else if (e.code === 'Escape') {
     seq.setRecording(false);
-    atlas.travelling = false;
+    atlas.end();
     seq.stop();
     sources.clear();
     holdOn = pedal = false;

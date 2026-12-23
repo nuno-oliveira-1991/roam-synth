@@ -190,8 +190,9 @@ export interface SeqHost {
   play: (note: number, velocity: number, start: number, end: number, sound: Sound, loop: number) => void;
   click: (time: number, accent: boolean) => void;
   step: (time: number, step: number) => void;
-  onward: (bars: number) => Song | null;
-  arrive: (left: Song, time: number) => void;
+  onward: (bars: number) => boolean;
+  arrive: (left: Song) => Song;
+  arrived: (time: number) => void;
   stopAll: () => void;
 }
 
@@ -209,7 +210,6 @@ export class Sequencer {
   playing = false;
   recording = false;
   queued: number | null = null;
-  pending: Song | null = null;
   private active: boolean[] = [];
   private readonly host: SeqHost;
   private next: Mark = { step: 0, time: 0, loop: 0, local: 0 };
@@ -255,8 +255,7 @@ export class Sequencer {
     this.marks = [];
     this.active = [];
     this.host.stopAll();
-    const pending = this.pending;
-    if (pending) this.arrive(pending, this.host.now());
+    this.travel();
   }
 
   select(i: number): void {
@@ -281,9 +280,8 @@ export class Sequencer {
     });
   }
 
-  travel(song: Song): void {
-    if (this.playing) this.pending = song;
-    else this.arrive(song, this.host.now());
+  travel(): void {
+    if (!this.playing && this.host.onward(0)) this.arrive(this.host.now());
   }
 
   setChain(on: boolean): void {
@@ -430,26 +428,23 @@ export class Sequencer {
   }
 
   private bar(): void {
-    const to = this.pending ?? (this.next.step > 0 ? this.host.onward(this.next.step / STEPS_PER_BAR) : null);
-    if (to) {
-      const time = this.next.time;
-      this.arrive(to, time);
+    const { time, step } = this.next;
+    if (this.host.onward(step / STEPS_PER_BAR)) {
+      this.arrive(time);
       this.next = { step: 0, time, loop: this.song.current, local: 0 };
     }
     this.active = this.song.loops.map((l) => l.on);
   }
 
-  private arrive(song: Song, time: number): void {
-    this.pending = null;
+  private arrive(time: number): void {
     this.queued = null;
     this.held.clear();
     this.skip.clear();
     this.undoStack.length = 0;
     this.marks = [];
     this.takeSaved = false;
-    const left = this.song;
-    this.song = song;
-    this.host.arrive(left, time);
+    this.song = this.host.arrive(this.song);
+    this.host.arrived(time);
   }
 
   private schedule(at: Mark): void {

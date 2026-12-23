@@ -116,6 +116,26 @@ export default async function keys({ page, step, shot }) {
   assert.equal(await page.evaluate(() => window.roam.sound().patch.filterType), 'lowpass');
   await page.$eval('.knob[data-key="filterType"]', (el) => el.blur());
 
+  step('a double-click brings every setting of every preset back exactly');
+  const off = await page.evaluate(async () => {
+    const { FACTORY } = await import('/src/audio/presets.ts');
+    const { Deck } = await import('/src/ui/deck.ts');
+    const root = document.createElement('div');
+    let now = FACTORY[0].patch;
+    const deck = new Deck(root, now, (patch) => (now = patch));
+    const knobs = [...root.querySelectorAll('.knob')];
+    return FACTORY.flatMap(({ name, patch }) => {
+      now = patch;
+      deck.set(patch, patch);
+      for (const knob of knobs) {
+        for (const key of ['Home', 'End']) knob.dispatchEvent(new KeyboardEvent('keydown', { key }));
+        knob.dispatchEvent(new MouseEvent('dblclick'));
+      }
+      return Object.keys(patch).flatMap((k) => (now[k] === patch[k] ? [] : [`${name} ${k} ${patch[k]} came back as ${now[k]}`]));
+    });
+  });
+  assert.deepEqual(off, []);
+
   step('save as keeps the sound under mine, and it is there after a reload');
   await page.click('#save');
   await page.fill('#save-name', 'Low Fog');
