@@ -27,7 +27,7 @@ const browser = await chromium.launch({ headless: true, args }).catch((e) => {
   if (!exe) throw e;
   return chromium.launch({ headless: true, args, executablePath: exe });
 });
-const names = ['keys', 'loops', 'layers', 'places', 'kept', 'trips', 'roam', 'export', 'levels', 'screens'];
+const names = ['keys', 'loops', 'layers', 'places', 'kept', 'tabs', 'trips', 'roam', 'export', 'levels', 'sleep', 'screens'];
 const asked = process.argv.slice(2);
 const parts = asked.length ? asked : names;
 const AT_ONCE = Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 3)));
@@ -38,9 +38,9 @@ async function play(name) {
   const errors = [];
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
   ctx.setDefaultTimeout(10000);
+  ctx.on('weberror', (e) => errors.push(e.error().message));
+  ctx.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   const page = await ctx.newPage();
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   const since = Date.now();
   let failure = null;
   try {

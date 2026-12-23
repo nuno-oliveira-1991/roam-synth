@@ -36,7 +36,7 @@ No framework and no audio library: plain Web Audio, strict TypeScript and Vite. 
 | `↑` `↓` | on the roll, with notes selected: move them a step earlier / later (shift: a beat) |
 | `←` `→` | on the roll, with notes selected: a semitone down / up (shift: an octave); otherwise the previous / next sound |
 | ⌘z | undo a change to the notes |
-| esc | drop the selection; otherwise stop, end the trip and silence everything |
+| esc | drop the selection; otherwise stop, end the trip and silence everything; while typing a tempo or a name, cancel it |
 | mouse or touch on the dots | play; drag to glide across notes; lower on a dot is louder |
 
 **scale**: next to the keyboard, a home note and a scale. What you play or draw moves to the nearest note of the scale; dots outside it are small. *all notes* moves nothing. Each place has its own.
@@ -63,13 +63,15 @@ The **roll** shows the current loop over the keyboard: each column sits above it
 - **lasso** (`v`): drag round notes to select them (shift adds). Drag one to move them all, drag a lower edge to lengthen them all, use the arrows to nudge, ⌫ or **delete** to remove, ⌘c ⌘v to copy them into another loop. A note pasted, dragged or nudged onto another note of the same pitch and step replaces it.
 - **erase** (`c`): click or drag over notes. A right-drag erases with any tool.
 
-**rec** records what you play into the current loop, on the nearest step, while it keeps going round (overdub). **undo** takes back the last change to the notes, a whole recorded take at once. **click** sounds a metronome; **bpm** sets the tempo.
+**rec** records what you play into the current loop, on the nearest step, while it keeps going round (overdub). It goes by what you hear, so a take is in time on bluetooth headphones too, as far as the browser knows how late they are. **undo** takes back the last change to the notes, a whole recorded take at once. **click** sounds a metronome; **bpm** sets the tempo.
 
 ## Places
 
 A place is a whole song: eight loops with their sounds, the tempo, the scale and the map. Twelve come with the synth: desert, jungle, ancient, space and water. Clicking one travels there: at the next bar when playing, while the old place rings out.
 
 **Changes are never lost.** In a place of your own, everything you do is kept as you do it. A factory place stays as it was: change one and leave, and your version is kept beside it (*canopy 2*). An empty place you changed is kept too, even with only its sounds shaped (*untitled 1*). A * after the name says it has changed. Turning loops on and off and walking are playing, not changes.
+
+**In two tabs** a change made in one reaches the other, and each keeps playing its own loops. A place changed in both at the same moment is kept twice.
 
 **new** goes to an empty place, **save as** keeps this one under a new name, **rename** and × are for your own. **export** and **import** keep a place as a file, to back up or share.
 
@@ -82,7 +84,7 @@ Every loop has a spot on the map; the ring is you. With **roam** on you hear eac
 - **walk** (`b`): drag, or use the arrow keys. Drag a loop to move it, click it to edit it, shift-click to turn it on or off.
 - **route** (`v`): draw a way round. While the loops play you walk it in the bars you choose and come back to its start; take over with the arrows or the mouse at any time. **clear** forgets it.
 
-The hills are the loops, higher as they sound, with a bump for each note. The land spreads with space, moves with motion and the level, and roughens with color; tone sets how many lines are drawn. It moves only while it is shown.
+The hills are the loops, higher as they sound, with a bump for each note. The land spreads with space, moves with motion and the level, and roughens with color; tone sets how many lines are drawn. It moves only while it is shown, and takes a new shape thirty times a second.
 
 ## Making files
 
@@ -115,16 +117,16 @@ Every loop has all of this to itself, macros, echo and room included.
 
 48 factory presets in five kinds: keys, pads, textures, hits (drums, bells, shakers) and nature (wind, water, birds, insects). Search by name, filter by kind, star the ones you like (★), and **save as** to keep the current loop's sound as your own (under *mine*, with × to delete). A sound that differs from its preset, in a setting or a macro, shows * after its name until you save it or turn it back.
 
-Everything is kept in the browser (`localStorage`, key `roam:v1`; what was kept under `loam:v1`, the synth's old name, is read once): where you are, your places, the trip, stars, your presets, tempo, volume, octave and the view.
+Everything is kept in the browser (`localStorage`, key `roam:v1`; what was kept under `loam:v1`, the synth's old name, is read once): where you are, your places, the trip, stars, your presets, tempo, volume, octave and the view. When the browser cannot keep a change (its storage is full, or turned off), **not saved** shows at the top right, and closing the tab asks first: **export** the place, or delete places or sounds to make room.
 
 ## How it is built
 
 ```
 src/
   main.ts           wires the engine, the sequencer, the places, the panel, keys, midi and storage
-  store.ts          what is kept between visits, read back defensively
+  store.ts          what is kept between visits, read back defensively, and what another tab has kept since
   sequencer.ts      the song: loops, their sounds and mix, the transport (scheduled ahead on the audio clock) and the recorder
-  atlas.ts          where you are: travelling, keeping changes, the trip
+  atlas.ts          where you are: travelling, keeping changes, the trip, bringing two tabs together
   places.ts         the factory places, written as short scores
   scales.ts         the scales, moving a note into one, wandering in one
   walk.ts           the map's geometry: what is heard from where, and walking a route
@@ -133,8 +135,10 @@ src/
     patch.ts        the patch, the macros and each knob's range
     presets.ts      the factory presets
     voice.ts        one note: two oscillators (with fm), sub, noise, filter, envelopes, glide and drop
+    envelope.ts     a level that rises, settles and fades, the same in every browser
     strip.ts        one loop's chain: tremolo → distance → saturation → tilt → tape wow → chorus → level and pan → echo and room
     engine.ts       voices → strips → shared rooms → compressor → limiter → soft ceiling
+    doze.ts         puts the audio to sleep when nothing sounds, and wakes it
     bounce.ts       renders a round of the loops offline, without a seam
     tape.ts         records the output (tape.worklet.ts runs on the audio thread)
     wav.ts          writes wav files
@@ -151,10 +155,12 @@ src/
     noise.ts        3d gradient noise
     dom.ts          small helpers for elements
 tests/smoke.test.mjs   starts the synth and plays the parts, several at a time
-tests/parts/           keys, loops, layers, places, kept, trips, roam, export, levels, screens
+tests/parts/           keys, loops, layers, places, kept, tabs, trips, roam, export, levels, sleep, screens
 ```
 
 There are four reverb rooms (0.8, 3, 6 and 10 seconds), shared by all loops and opened only when a sound needs them; **room** blends the two nearest. Travelling gives the new place fresh strips, and the old ones close once they have rung out.
+
+After a minute with nothing playing and nothing ringing the audio sleeps, so a tab left open costs next to nothing. A key, a click, a midi note, moving the pointer or coming back to the window wakes it.
 
 `npm test` runs every part; `node tests/smoke.test.mjs roam places` runs some.
 

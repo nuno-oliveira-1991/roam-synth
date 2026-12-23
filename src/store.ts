@@ -18,6 +18,10 @@ const KEY = 'roam:v1';
 
 const OLD_KEY = 'loam:v1';
 
+const SAVES = 8;
+
+const TRAIL = 40;
+
 export interface Saved {
   starred: string[];
   user: Preset[];
@@ -28,8 +32,15 @@ export interface Saved {
   side: Side;
   placeId: string;
   edited: boolean;
+  visit: string;
   places: Place[];
   trip: Stop[];
+}
+
+export interface News {
+  was: Saved;
+  now: Saved;
+  missed: boolean;
 }
 
 export const FIRST: Sound = (() => {
@@ -48,6 +59,7 @@ export const DEFAULTS: Saved = {
   side: 'places',
   placeId: '',
   edited: false,
+  visit: 'mine:0',
   places: [],
   trip: [],
 };
@@ -77,15 +89,17 @@ function cleanTrip(raw: unknown, known: ReadonlySet<string>): Stop[] {
   });
 }
 
-export function load(): Saved {
-  let raw: unknown;
+function parse(text: string | null): Record<string, unknown> | null {
   try {
-    raw = JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY) ?? 'null');
+    const raw: unknown = JSON.parse(text ?? 'null');
+    return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
   } catch {
-    raw = null;
+    return null;
   }
-  if (!raw || typeof raw !== 'object') return structuredClone(DEFAULTS);
-  const r = raw as Record<string, unknown>;
+}
+
+function clean(r: Record<string, unknown> | null): Saved {
+  if (!r) return structuredClone(DEFAULTS);
   const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
   const user = Array.isArray(r.user)
     ? r.user.flatMap((u: unknown): Preset[] => {
@@ -113,15 +127,68 @@ export function load(): Saved {
     side: r.side === 'sounds' ? 'sounds' : 'places',
     placeId,
     edited: r.edited !== false || placeId !== r.placeId,
+    visit: typeof r.visit === 'string' && r.visit.startsWith('mine:') ? r.visit : DEFAULTS.visit,
     places,
     trip: cleanTrip(r.trip, known),
   };
 }
 
-export function save(state: Saved): void {
+interface Save {
+  body: string;
+  trail: string[];
+}
+
+let stored: string | null = null;
+let saves: Save[] = [{ body: '', trail: [] }];
+
+const latest = (): Save => saves[saves.length - 1];
+
+function note(text: string | null, body: string, trail: string[]): void {
+  stored = text;
+  saves = [...saves, { body, trail }].slice(-SAVES);
+}
+
+function read(): string | null {
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    return localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY);
   } catch {
-    return;
+    return null;
   }
+}
+
+const trailOf = (r: Record<string, unknown> | null): string[] => (Array.isArray(r?.trail) ? r.trail.filter((s): s is string => typeof s === 'string') : []);
+
+export function load(): Saved {
+  const text = read();
+  const raw = parse(text);
+  const state = clean(raw);
+  saves = [];
+  note(text, JSON.stringify(state), trailOf(raw));
+  return state;
+}
+
+export function news(): News | null {
+  const text = read();
+  const raw = text === stored ? null : parse(text);
+  if (!raw) return null;
+  const now = clean(raw);
+  const trail = trailOf(raw);
+  const last = latest();
+  const shared = saves.findLast((s) => trail.includes(s.trail[s.trail.length - 1])) ?? saves[0];
+  note(text, JSON.stringify(now), trail);
+  return { was: clean(parse(shared.body)), now, missed: shared !== last };
+}
+
+export function save(state: Saved): boolean {
+  const body = JSON.stringify(state);
+  if (body === latest().body && read() === stored) return true;
+  const trail = [...latest().trail, Math.random().toString(36).slice(2, 8)].slice(-TRAIL);
+  const text = JSON.stringify({ ...state, trail });
+  try {
+    localStorage.setItem(KEY, text);
+  } catch {
+    return false;
+  }
+  note(text, body, trail);
+  return true;
 }

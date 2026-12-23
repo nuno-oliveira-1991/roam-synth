@@ -199,6 +199,15 @@ input[type='range']::-moz-range-thumb {
   background: var(--line2);
 }
 
+#unsaved {
+  position: sticky;
+  right: -2px;
+  padding: 1px 7px;
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: 0 0 0 10px var(--bg);
+}
+
 #play {
   min-width: 26px;
 }

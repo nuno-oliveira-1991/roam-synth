@@ -14,7 +14,7 @@
         <button id="play" type="button" class="btn" title="play the loops that are on from the top, or stop · space">▶</button>
         <button id="rec" type="button" class="btn" title="record what you play into the current loop as it goes round, on the nearest step · r">rec</button>
         <button id="click" type="button" class="btn" title="a metronome while the loops play">click</button>
-        <label class="field" title="tempo, in beats a minute">bpm <input id="bpm" type="number" min="30" max="240" step="1" title="tempo, in beats a minute · 30 to 240" /></label>
+        <label class="field" title="tempo, in beats a minute">bpm <input id="bpm" type="number" min="30" max="240" step="1" title="tempo, in beats a minute · 30 to 240 · enter keeps it, esc cancels" /></label>
         <span class="sep"></span>
         <div class="seg" id="views">
           <button type="button" class="btn" data-view="roll" title="the current loop's notes, to draw and edit · m">roll</button>
@@ -30,6 +30,7 @@
         <span id="midi" class="dim">midi</span>
         <button id="tape" type="button" class="btn" title="record everything you hear to a wav file · click again to stop and keep it">tape</button>
         <label class="field" title="output level">vol <input id="volume" type="range" min="0" max="100" title="output level" /></label>
+        <span id="unsaved" title="your last changes are only in this tab: the browser could not keep them, its storage is full or turned off · export keeps the place as a file, deleting places or sounds makes room" hidden>not saved</span>
       </header>
 
       <main>

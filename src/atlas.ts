@@ -15,9 +15,30 @@ function print(song: Song): string {
   ]);
 }
 
+const laid = (trip: readonly Stop[]): string => JSON.stringify(trip);
+
 export const songOf = (place: Place): Song => cleanSong(structuredClone(place.song), FIRST);
 
 export const untitled = (): Place => ({ id: '', name: UNTITLED, kind: 'mine', song: emptySong(FIRST) });
+
+const fresh = (): string => `mine:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+function held({ places, edited, visit, placeId, song }: Saved): Map<string, Place> {
+  const name = PLACES.find((p) => p.id === placeId)?.name ?? UNTITLED;
+  const loose: Place[] = edited && !places.some((p) => p.id === placeId) ? [{ id: visit, name, kind: 'mine', song }] : [];
+  return new Map([...loose, ...places].map((p) => [p.id, p]));
+}
+
+function adopt(song: Song, from: Song): void {
+  const { current, chain, click, roam, you } = song;
+  const loops = from.loops.map((l, i) => ({ ...l, on: song.loops[i]?.on ?? l.on }));
+  Object.assign(song, from, { current, chain, click, roam, you, loops });
+}
+
+function blend<T>(was: readonly T[], now: readonly T[], ours: readonly T[], id: (x: T) => string): T[] {
+  const [before, there, here] = [was, now, ours].map((list) => new Set(list.map(id)));
+  return [...ours.filter((x) => there.has(id(x)) || !before.has(id(x))), ...now.filter((x) => !before.has(id(x)) && !here.has(id(x)))];
+}
 
 export class Atlas {
   travelling = false;
@@ -30,6 +51,7 @@ export class Atlas {
 
   constructor(state: Saved) {
     this.state = state;
+    if (this.find(state.visit)) state.visit = fresh();
     const reworked = !state.edited && this.edited(state.song);
     this.hold(reworked ? songOf(this.here) : state.song);
   }
@@ -96,7 +118,7 @@ export class Atlas {
   arrive(left: Song): Song {
     const { placeId } = this.state;
     if (this.edited(left)) {
-      const kept = this.add(this.name, left);
+      const kept = this.settle(this.name, left);
       if (this.bound?.id !== placeId) this.swap(placeId, kept.id);
     }
     const place = this.heading ?? untitled();
@@ -110,20 +132,23 @@ export class Atlas {
     return this.state.song;
   }
 
-  add(name: string, song: Song): Place {
-    const place: Place = { id: `mine:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: this.unused(name), kind: 'mine', song };
+  add(name: string, song: Song, id = fresh()): Place {
+    const place: Place = { id, name: this.unused(name), kind: 'mine', song };
     this.state.places = [place, ...this.state.places];
     return place;
   }
 
   keep(name: string, song: Song, mine?: Place): void {
-    if (song !== this.state.song) {
-      const kept = this.state.places.find((p) => p.song === song);
-      if (kept && kept !== mine) this.rename(kept, name);
-      else this.add(name, structuredClone(song));
+    const kept = this.state.places.find((p) => p.song === song);
+    if (kept && kept !== mine) {
+      this.rename(kept, name);
       return;
     }
-    const place = this.add(name, song);
+    if (song !== this.state.song) {
+      this.add(name, structuredClone(song));
+      return;
+    }
+    const place = this.edited(song) ? this.settle(name, song) : this.add(name, song);
     if (mine) mine.song = structuredClone(song);
     else this.swap(this.state.placeId, place.id);
     this.state.placeId = place.id;
@@ -143,6 +168,47 @@ export class Atlas {
       this.discard = true;
     }
     return here;
+  }
+
+  meet(was: Saved, now: Saved): boolean {
+    const { state } = this;
+    state.edited = this.edited(state.song);
+    const before = held(was);
+    const there = held(now);
+    const here = held(state);
+    if (state.edited) {
+      this.swap(state.placeId, state.visit);
+      state.placeId = state.visit;
+    }
+    const alike = (a: Place, b?: Place): boolean => b !== undefined && print(a.song) === print(b.song);
+    const changed = (p: Place): boolean => !alike(p, before.get(p.id));
+    let adopted = false;
+    const ours = [...here.values()].filter((p) => !there.has(p.id) && (changed(p) || p.song === state.song));
+    const theirs = [...there.values()].flatMap((t): Place[] => {
+      const o = here.get(t.id);
+      if (!o) return changed(t) ? [t] : [];
+      if (o.name === before.get(o.id)?.name) o.name = t.name;
+      if (!changed(t) || alike(o, t)) return [o];
+      if (changed(o)) {
+        o.id = fresh();
+        if (o.song === state.song) state.placeId = o.id;
+        return [o, t];
+      }
+      if (o.song === state.song) {
+        adopt(state.song, t.song);
+        adopted = true;
+      } else o.song = t.song;
+      return [o];
+    });
+    state.places = [...ours, ...theirs];
+    for (const p of state.places) this.rename(p, p.name);
+    if (this.find(state.visit)) state.visit = fresh();
+    state.user = blend(was.user, now.user, state.user, (p) => p.id);
+    state.starred = blend(was.starred, now.starred, state.starred, (s) => s);
+    if (laid(state.trip) === laid(was.trip) && laid(now.trip) !== laid(was.trip)) this.relay(now.trip);
+    this.take((s) => !this.find(s.id));
+    if (this.bound?.id && !this.find(this.bound.id)) this.bound = null;
+    return adopted;
   }
 
   beside(by: number): Place | undefined {
@@ -172,6 +238,21 @@ export class Atlas {
 
   private get ahead(): Stop | undefined {
     return this.state.trip[this.next] ?? this.state.trip[0];
+  }
+
+  private settle(name: string, song: Song): Place {
+    const place = this.add(name, song, this.state.visit);
+    this.state.visit = fresh();
+    return place;
+  }
+
+  private relay(trip: Stop[]): void {
+    const id = this.at?.id;
+    const same = this.at ? this.state.trip.indexOf(this.at) : -1;
+    const i = trip[same]?.id === id ? same : trip.findIndex((s) => s.id === id);
+    this.state.trip = trip;
+    if (i >= 0) this.reach(i);
+    else this.at = null;
   }
 
   private hold(song: Song): void {

@@ -159,4 +159,26 @@ export default async function trips({ page, step }) {
   assert.deepEqual(await names('.stop'), ['my rain', 'd']);
   assert.ok(!(await mine()).includes('night rain 2'));
   assert.equal(await run(() => window.roam.state.places.find((p) => p.name === 'my rain').song.loops[0].sound.name), 'night crickets');
+
+  step('a sound named while the trip moves on is the one you were naming');
+  await visit('my rain');
+  await page.click('[data-side="sounds"]');
+  await page.click('#save');
+  await play();
+  await been(1);
+  await page.fill('#save-name', 'my crickets');
+  await page.press('#save-name', 'Enter');
+  await stopped();
+  const sounds = await run(async () => {
+    const { FACTORY } = await import('/src/audio/presets.ts');
+    const { state, atlas, seq } = window.roam;
+    const loops = (song) => song.loops.map((l) => l.sound.name);
+    return {
+      at: atlas.name,
+      here: loops(seq.song).includes('my crickets'),
+      there: loops(state.places.find((p) => p.name === 'my rain').song)[0],
+      saved: JSON.stringify(state.user[0].patch) === JSON.stringify(FACTORY.find((p) => p.name === 'night crickets').patch),
+    };
+  });
+  assert.deepEqual(sounds, { at: 'd', here: false, there: 'my crickets', saved: true });
 }

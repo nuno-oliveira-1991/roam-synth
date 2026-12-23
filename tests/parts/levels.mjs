@@ -22,6 +22,32 @@ export default async function levels({ page, step }) {
   });
   for (const [name, peak] of Object.entries(peaks)) assert.ok(peak > 0.02 && peak < 0.99, `${name} peaks at ${peak}`);
 
+  step('a note fades the same where the browser cannot hold a level by itself, also when it is let go as it rises');
+  const fades = await page.evaluate(async () => {
+    const { Engine } = await import('/src/audio/engine.ts');
+    const { BASE } = await import('/src/audio/patch.ts');
+    const RATE = 44100;
+    const patch = { ...BASE, noise: 0, drift: 0, attack: 0.4, decay: 0.6, sustain: 0.5, release: 1 };
+    const render = async (end) => {
+      const ctx = new OfflineAudioContext(1, RATE * 1.6, RATE);
+      const engine = new Engine(ctx);
+      engine.load(patch, { tone: 0.5, space: 0, motion: 0, color: 0 });
+      engine.playAt(60, 0.8, 0.1, end, patch, 0);
+      const data = (await ctx.startRendering()).getChannelData(0);
+      return Array.from({ length: 15 }, (_, i) => Math.sqrt(data.slice(i * 0.1 * RATE, (i + 1) * 0.1 * RATE).reduce((sum, v) => sum + v * v, 0) / (0.1 * RATE)));
+    };
+    const ends = [0.3, 0.5, 0.9];
+    const own = AudioParam.prototype.cancelAndHoldAtTime;
+    const by = [];
+    for (const end of ends) by.push(await render(end));
+    delete AudioParam.prototype.cancelAndHoldAtTime;
+    const without = [];
+    for (const end of ends) without.push(await render(end));
+    AudioParam.prototype.cancelAndHoldAtTime = own;
+    return ends.map((end, k) => ({ end, loudest: Math.max(...by[k]), apart: Math.max(...by[k].map((v, i) => Math.abs(v - without[k][i]))) }));
+  });
+  for (const { end, loudest, apart } of fades) assert.ok(loudest > 0.02 && apart < loudest / 50, `let go at ${end}s it is ${apart} apart, of ${loudest}`);
+
   step('a full place with every loop on stays below clipping');
   const mix = await page.evaluate(async () => {
     const { PLACES } = await import('/src/places.ts');

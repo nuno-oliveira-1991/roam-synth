@@ -1,6 +1,7 @@
 import './styles.css';
 import { Atlas, songOf, untitled } from './atlas.ts';
 import { bounce, audibleLoops } from './audio/bounce.ts';
+import { Doze } from './audio/doze.ts';
 import { Engine } from './audio/engine.ts';
 import { MACRO_HELP, MACROS, sameSound, type Macros, type Patch, type Preset } from './audio/patch.ts';
 import { FACTORY } from './audio/presets.ts';
@@ -10,7 +11,7 @@ import { startMidi } from './midi.ts';
 import { soundOf, type Place } from './places.ts';
 import { SCALES, snap } from './scales.ts';
 import { BAR_CHOICES, has, MIX, ROUTE_CHOICES, Sequencer, youAt, type Mix, type SeqNote, type Sound } from './sequencer.ts';
-import { cleanPlace, load, save, type Saved, type Side, type View } from './store.ts';
+import { cleanPlace, load, news, save, type Saved, type Side, type View } from './store.ts';
 import { Browser } from './ui/browser.ts';
 import { Deck } from './ui/deck.ts';
 import { $, button } from './ui/dom.ts';
@@ -35,16 +36,17 @@ const engine = new Engine(audio);
 const tape = new Tape(audio, engine.output);
 const state = load();
 const atlas = new Atlas(state);
-let userPresets: Preset[] = state.user;
-const all = (): Preset[] => [...FACTORY, ...userPresets];
+const all = (): Preset[] => [...FACTORY, ...state.user];
 engine.setVolume(state.volume);
 
+const unsaved = $('#unsaved');
 let saveTimer = 0;
 function write(): void {
   clearTimeout(saveTimer);
   saveTimer = 0;
+  meet();
   state.edited = atlas.edited(seq.song);
-  save({ ...state, user: userPresets });
+  unsaved.hidden = save(state);
 }
 function persist(): void {
   clearTimeout(saveTimer);
@@ -56,6 +58,25 @@ function persist(): void {
 window.addEventListener('pagehide', () => {
   if (saveTimer) write();
 });
+window.addEventListener('beforeunload', (e) => {
+  if (saveTimer) write();
+  if (!unsaved.hidden) e.preventDefault();
+});
+
+function meet(): void {
+  const met = news();
+  if (!met) return;
+  const shelf = (): string => JSON.stringify([state.user.map((p) => p.id), state.starred]);
+  const before = shelf();
+  if (atlas.meet(met.was, met.now)) {
+    seq.forget();
+    showSong();
+  }
+  if (shelf() !== before) refreshBrowser();
+  showPlace();
+  if (met.missed) persist();
+}
+for (const type of ['storage', 'pageshow'] as const) window.addEventListener(type, meet);
 
 const seqTimers = new Set<number>();
 const seqLit = new Map<number, number>();
@@ -65,13 +86,14 @@ function at(time: number, fn: () => void): void {
       seqTimers.delete(id);
       fn();
     },
-    Math.max(0, (time - engine.ctx.currentTime) * 1000),
+    Math.max(0, (time - engine.heard) * 1000),
   );
   seqTimers.add(id);
 }
 
 const seq = new Sequencer(state.song, {
   now: () => engine.ctx.currentTime,
+  heard: () => engine.heard,
   play: (note, velocity, start, end, sound, loop) => {
     engine.playAt(note, velocity, start, end, sound.patch, loop);
     let lit = false;
@@ -238,17 +260,19 @@ const browser = new Browser($('#browser'), {
     refreshBrowser();
     persist();
   },
-  save: (n) => {
+  saving: () => {
     const s = sound();
-    const preset: Preset = { id: `user:${Date.now().toString(36)}`, name: n, category: 'user', patch: { ...s.patch }, macros: { ...s.macros } };
-    userPresets = [...userPresets, preset];
-    Object.assign(s, { presetId: preset.id, name: n, edited: false });
-    loadSound();
-    showLoops();
-    persist();
+    return (n) => {
+      const preset: Preset = { id: `user:${Date.now().toString(36)}`, name: n, category: 'user', patch: { ...s.patch }, macros: { ...s.macros } };
+      state.user = [...state.user, preset];
+      Object.assign(s, { presetId: preset.id, name: n, edited: false });
+      loadSound();
+      showLoops();
+      persist();
+    };
   },
   remove: (id) => {
-    userPresets = userPresets.filter((p) => p.id !== id);
+    state.user = state.user.filter((p) => p.id !== id);
     state.starred = state.starred.filter((s) => s !== id);
     refreshBrowser();
     persist();
@@ -273,13 +297,12 @@ function step(by: number): void {
   if (next) choose(next);
 }
 
-const levelBuf = new Float32Array(new ArrayBuffer(engine.analyser.fftSize * 4));
 let level = 0;
+let levelRead = 0;
 function readLevel(): number {
-  engine.analyser.getFloatTimeDomainData(levelBuf);
-  let sum = 0;
-  for (const s of levelBuf) sum += s * s;
-  level += (Math.min(1, Math.sqrt(sum / levelBuf.length) * 4) - level) * 0.15;
+  const now = performance.now();
+  level += (Math.min(1, engine.level() * 4) - level) * (1 - Math.exp((levelRead - now) / 50));
+  levelRead = now;
   return level;
 }
 
@@ -344,7 +367,7 @@ const roll = new Roll($<HTMLCanvasElement>('#roll'), {
 
 const sources = new Map<number, number>();
 function play(from: number, velocity: number): void {
-  void wake();
+  void doze.wake();
   if (sources.has(from)) stop(from);
   const note = Math.min(127, Math.max(0, snap(from, seq.song.root, seq.song.scale)));
   sources.set(from, note);
@@ -408,10 +431,9 @@ function shift(by: number): void {
   persist();
 }
 
-function wake(): Promise<void> {
-  return engine.awake ? Promise.resolve() : engine.resume();
-}
-for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, () => void wake(), { capture: true });
+const doze = new Doze(engine, () => seq.playing || tape.running);
+for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, () => void doze.wake(), { capture: true });
+for (const type of ['pointermove', 'focus'] as const) window.addEventListener(type, () => doze.stir());
 
 const hold = $<HTMLButtonElement>('#hold');
 let holdOn = false;
@@ -447,7 +469,7 @@ function toggle(): void {
     showLoops();
     return;
   }
-  void wake().then(() => {
+  void doze.wake().then(() => {
     seq.start();
     showTransport();
   });
@@ -473,6 +495,7 @@ bpm.addEventListener('change', () => {
   persist();
 });
 bpm.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') bpm.value = String(seq.song.bpm);
   if (e.key === 'Enter' || e.key === 'Escape') bpm.blur();
 });
 
@@ -678,6 +701,11 @@ function arrived(time: number): void {
   walkKeys.clear();
   darken();
   engine.leave(time);
+  showSong();
+  persist();
+}
+
+function showSong(): void {
   tuneStrips();
   bringIntoView();
   roll.set(seq.loop, state.low);
@@ -687,7 +715,6 @@ function arrived(time: number): void {
   showLoops();
   showMapTools();
   showPlace();
-  persist();
 }
 
 function setOut(from?: number): void {
@@ -804,7 +831,7 @@ stemsBtn.addEventListener('click', () => void render(stemsBtn, true));
 const tapeBtn = $<HTMLButtonElement>('#tape');
 async function toggleTape(): Promise<void> {
   if (!tape.running) {
-    await wake();
+    await doze.wake();
     await tape.start();
   } else {
     const blob = await tape.stop();

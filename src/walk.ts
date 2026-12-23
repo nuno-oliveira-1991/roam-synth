@@ -34,12 +34,15 @@ export function along(route: readonly Spot[], t: number): Spot | null {
   return { ...first };
 }
 
+const round = (v: number): number => Number(v.toFixed(3));
+
 export function thin(route: readonly Spot[]): Spot[] {
   const out: Spot[] = [];
-  for (const p of route) {
+  for (const { x, y } of route) {
+    const p = { x: round(x), y: round(y) };
     const last = out[out.length - 1];
-    if (!last || away(last, p) > 0.03) out.push({ x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)) });
+    if (!last || away(last, p) > 0.03) out.push(p);
   }
   const every = Math.ceil(out.length / MAX_POINTS);
-  return out.filter((_, i) => i % every === 0);
+  return every > 1 ? thin(out.filter((_, i) => i % every === 0)) : out;
 }

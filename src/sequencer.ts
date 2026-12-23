@@ -187,6 +187,7 @@ export function youAt(song: Song, step: number): Spot {
 
 export interface SeqHost {
   now: () => number;
+  heard: () => number;
   play: (note: number, velocity: number, start: number, end: number, sound: Sound, loop: number) => void;
   click: (time: number, accent: boolean) => void;
   step: (time: number, step: number) => void;
@@ -308,13 +309,13 @@ export class Sequencer {
     const mark = this.playing ? this.audible() : undefined;
     const loop = this.song.loops[i];
     if (!mark || !loop || (this.song.chain && mark.loop !== i)) return null;
-    const into = clamp((this.host.now() - mark.time) / this.stepTime, 0, 1);
+    const into = clamp((this.host.heard() - mark.time) / this.stepTime, 0, 1);
     return { loop: i, step: (this.song.chain ? mark.local : mark.step % stepsOf(loop)) + into };
   }
 
   clock(): number | null {
     const mark = this.playing ? this.audible() : undefined;
-    return mark ? mark.step + clamp((this.host.now() - mark.time) / this.stepTime, 0, 1) : null;
+    return mark ? mark.step + clamp((this.host.heard() - mark.time) / this.stepTime, 0, 1) : null;
   }
 
   follow(): boolean {
@@ -346,6 +347,13 @@ export class Sequencer {
     return true;
   }
 
+  forget(): void {
+    this.held.clear();
+    this.skip.clear();
+    this.undoStack.length = 0;
+    this.takeSaved = false;
+  }
+
   remove(i: number): void {
     const loop = this.song.loops[i];
     if (!loop || (!loop.notes.length && loop.bars === 1)) return;
@@ -375,7 +383,7 @@ export class Sequencer {
     if (!this.recording) return;
     const p = this.position();
     if (!p) return;
-    this.held.set(note, { loop: p.loop, at: p.step, time: this.host.now(), velocity });
+    this.held.set(note, { loop: p.loop, at: p.step, time: this.host.heard(), velocity });
   }
 
   noteOff(note: number): void {
@@ -387,7 +395,7 @@ export class Sequencer {
     const total = stepsOf(loop);
     const steps = Math.round(h.at);
     const step = steps % total;
-    const length = clamp(Math.round((this.host.now() - h.time) / this.stepTime), 1, total);
+    const length = clamp(Math.round((this.host.heard() - h.time) / this.stepTime), 1, total);
     if (!this.takeSaved) {
       this.remember();
       this.takeSaved = true;
@@ -407,8 +415,8 @@ export class Sequencer {
   }
 
   private audible(): Mark | undefined {
-    const now = this.host.now();
-    return this.marks.findLast((m) => m.time <= now);
+    const heard = this.host.heard();
+    return this.marks.findLast((m) => m.time <= heard) ?? this.marks[0];
   }
 
   private audibleLoop(): number {
@@ -422,8 +430,8 @@ export class Sequencer {
       this.schedule(this.next);
       this.advance();
     }
-    const now = this.host.now();
-    const lastPast = this.marks.findLastIndex((m) => m.time <= now);
+    const heard = this.host.heard();
+    const lastPast = this.marks.findLastIndex((m) => m.time <= heard);
     if (lastPast > 0) this.marks = this.marks.slice(lastPast);
   }
 
@@ -438,11 +446,8 @@ export class Sequencer {
 
   private arrive(time: number): void {
     this.queued = null;
-    this.held.clear();
-    this.skip.clear();
-    this.undoStack.length = 0;
     this.marks = [];
-    this.takeSaved = false;
+    this.forget();
     this.song = this.host.arrive(this.song);
     this.host.arrived(time);
   }

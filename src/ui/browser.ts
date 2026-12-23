@@ -18,7 +18,7 @@ const KIND: Record<Category, string> = { keys: 'keys', pad: 'pad', texture: 'tex
 export interface BrowserEvents {
   pick: (preset: Preset) => void;
   star: (id: string) => void;
-  save: (name: string) => void;
+  saving: () => (name: string) => void;
   remove: (id: string) => void;
 }
 
@@ -45,6 +45,7 @@ export class Browser {
     const form = q<HTMLFormElement>('#save-form');
     const name = q<HTMLInputElement>('#save-name');
     const open = q<HTMLButtonElement>('#save');
+    let keep: (name: string) => void = () => {};
 
     for (const f of FILTERS) {
       const b = document.createElement('button');
@@ -61,6 +62,7 @@ export class Browser {
     }
     this.search.addEventListener('input', () => this.render());
     open.addEventListener('click', () => {
+      keep = events.saving();
       form.hidden = false;
       open.hidden = true;
       name.value = '';
@@ -73,7 +75,7 @@ export class Browser {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const n = name.value.trim().toLowerCase();
-      if (n) events.save(n);
+      if (n) keep(n);
       close();
     });
     name.addEventListener('keydown', (e) => {

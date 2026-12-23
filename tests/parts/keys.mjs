@@ -54,6 +54,17 @@ export default async function keys({ page, step, shot }) {
   await page.keyboard.press('z');
   assert.equal(await page.textContent('#octave'), 'c3');
 
+  step('esc in the tempo field puts the tempo back, and enter keeps the new one');
+  const tempo = async (typed, key) => {
+    await page.click('#bpm');
+    await page.keyboard.press('Meta+a');
+    await page.keyboard.type(typed);
+    await page.keyboard.press(key);
+    return [await page.inputValue('#bpm'), await page.evaluate(() => window.roam.seq.song.bpm)];
+  };
+  assert.deepEqual(await tempo('200', 'Escape'), ['96', 96]);
+  assert.deepEqual(await tempo('120', 'Enter'), ['120', 120]);
+
   step('dragging the tone knob up raises tone and marks the sound changed; double-click returns it');
   const before = await page.evaluate(() => window.roam.sound().macros.tone);
   const tone = await page.locator('.knob[data-macro="tone"] svg').boundingBox();

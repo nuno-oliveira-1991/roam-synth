@@ -1,3 +1,4 @@
+import { Envelope } from './envelope.ts';
 import { clamp, type Patch, type Wave } from './patch.ts';
 import type { Strip } from './strip.ts';
 
@@ -13,16 +14,6 @@ const WEIGHT: Record<Wave, number> = { sine: 1, triangle: 0.95, sawtooth: 0.6, s
 const SMOOTH = 0.03;
 
 export const hz = (note: number): number => 440 * 2 ** ((note - 69) / 12);
-
-function hold(param: AudioParam, at: number): void {
-  if (typeof param.cancelAndHoldAtTime === 'function') {
-    param.cancelAndHoldAtTime(at);
-  } else {
-    const v = param.value;
-    param.cancelScheduledValues(at);
-    param.setValueAtTime(v, at);
-  }
-}
 
 function put(param: AudioParam, value: number, now: number | null): void {
   if (now === null) param.value = value;
@@ -47,7 +38,8 @@ export class Voice {
   private baseCutoff = 0;
   private readonly filter: BiquadFilterNode;
   private readonly amp: GainNode;
-  private readonly peak: number;
+  private readonly loudness: Envelope;
+  private readonly opening: Envelope;
   private readonly a: Osc;
   private readonly b: Osc;
   private readonly sub: Osc;
@@ -56,7 +48,6 @@ export class Voice {
   private readonly fm: GainNode;
   private readonly sources: AudioScheduledSourceNode[] = [];
   private readonly wiring: Wiring;
-  private heldLevel = 0;
   private onEnd: () => void = () => {};
 
   constructor(ctx: BaseAudioContext, strip: Strip, seq: boolean, patch: Patch, note: number, velocity: number, time: number, from: number | null) {
@@ -111,18 +102,9 @@ export class Voice {
 
     this.apply(strip.color, strip.toneMult, null);
 
-    this.peak = 0.16 * patch.gain * (0.35 + 0.65 * velocity);
     const attack = Math.max(0.002, patch.attack);
-    const amp = this.amp.gain;
-    amp.setValueAtTime(0, time);
-    amp.linearRampToValueAtTime(this.peak, time + attack);
-    amp.setTargetAtTime(this.peak * patch.sustain, time + attack, patch.decay / 3);
-
-    const env = patch.envAmount * 1200 * (0.5 + 0.5 * velocity);
-    const d = this.filter.detune;
-    d.setValueAtTime(0, time);
-    d.linearRampToValueAtTime(env, time + Math.max(0.004, attack * 0.6));
-    d.setTargetAtTime(env * 0.1, time + Math.max(0.004, attack * 0.6), patch.filterDecay / 3);
+    this.loudness = new Envelope(this.amp.gain, 0.16 * patch.gain * (0.35 + 0.65 * velocity), time, attack, patch.sustain, patch.decay / 3);
+    this.opening = new Envelope(this.filter.detune, patch.envAmount * 1200 * (0.5 + 0.5 * velocity), time, Math.max(0.004, attack * 0.6), 0.1, patch.filterDecay / 3);
 
     for (const s of this.sources) {
       if (s instanceof AudioBufferSourceNode) s.start(time, Math.random() * wiring.noise.duration);
@@ -143,11 +125,9 @@ export class Voice {
   use(patch: Patch, now: number): void {
     const was = this.patch;
     this.patch = patch;
-    const attack = Math.max(0.002, was.attack);
-    if (this.released !== null || now < this.start + attack) return;
+    if (this.released !== null || now < this.loudness.risen) return;
     if (patch.sustain === was.sustain && patch.decay === was.decay) return;
-    hold(this.amp.gain, now);
-    this.amp.gain.setTargetAtTime(this.peak * patch.sustain, now, patch.decay / 3);
+    this.loudness.head(patch.sustain, now, patch.decay / 3);
   }
 
   refresh(now: number): void {
@@ -156,33 +136,21 @@ export class Voice {
 
   release(at: number, force = false): void {
     if (this.released !== null && !(force && this.released > at)) return;
-    this.released = null;
-    this.heldLevel = this.envelope(at);
     this.released = at;
-    const tc = Math.max(0.01, this.patch.release / 5);
-    hold(this.amp.gain, at);
-    this.amp.gain.setTargetAtTime(0, at, tc);
-    hold(this.filter.detune, at);
-    this.filter.detune.setTargetAtTime(0, at, tc);
+    const fall = Math.max(0.01, this.patch.release / 5);
+    this.loudness.head(0, at, fall);
+    this.opening.head(0, at, fall);
     for (const s of this.sources) s.stop(at + this.patch.release * 1.4 + 0.03);
   }
 
   kill(at: number): void {
-    this.heldLevel = this.envelope(at);
-    this.released = at - this.patch.release;
-    hold(this.amp.gain, at);
-    this.amp.gain.linearRampToValueAtTime(0, at + 0.03);
+    this.released = at;
+    this.loudness.cut(at, 0.03);
     for (const s of this.sources) s.stop(at + 0.05);
   }
 
   envelope(now: number): number {
-    const p = this.patch;
-    if (this.released !== null && now >= this.released) return this.heldLevel * Math.exp(-(now - this.released) / Math.max(0.01, p.release / 5));
-    const t = now - this.start;
-    if (t < 0) return 0;
-    const attack = Math.max(0.002, p.attack);
-    if (t < attack) return this.velocity * clamp(t / attack, 0, 1);
-    return this.velocity * (p.sustain + (1 - p.sustain) * Math.exp(-(t - attack) / Math.max(0.01, p.decay / 3)));
+    return this.velocity * this.loudness.level(now);
   }
 
   private apply(color: number, toneMult: number, now: number | null): void {

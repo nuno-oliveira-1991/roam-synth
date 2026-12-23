@@ -67,6 +67,7 @@ export class Engine {
   readonly ctx: BaseAudioContext;
   readonly analyser: AnalyserNode;
   readonly output: AudioNode;
+  private readonly wave: Float32Array<ArrayBuffer>;
   private voices: Voice[] = [];
   private strips = new Map<number, Strip>();
   private leaving: { strip: Strip; until: number }[] = [];
@@ -124,16 +125,33 @@ export class Engine {
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.8;
+    this.wave = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
     master.connect(comp).connect(limit).connect(trim).connect(ceiling).connect(this.volume).connect(this.analyser).connect(ctx.destination);
     this.output = ceiling;
   }
 
   async resume(): Promise<void> {
-    if (this.ctx instanceof AudioContext && this.ctx.state !== 'running') await this.ctx.resume();
+    if (this.ctx instanceof AudioContext) await this.ctx.resume();
+  }
+
+  async suspend(): Promise<void> {
+    if (this.ctx instanceof AudioContext) await this.ctx.suspend();
   }
 
   get awake(): boolean {
     return this.ctx.state === 'running';
+  }
+
+  get heard(): number {
+    const { ctx } = this;
+    return ctx instanceof AudioContext ? ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0) : ctx.currentTime;
+  }
+
+  level(): number {
+    this.analyser.getFloatTimeDomainData(this.wave);
+    let sum = 0;
+    for (const s of this.wave) sum += s * s;
+    return Math.sqrt(sum / this.wave.length);
   }
 
   strip(group: number): Strip {

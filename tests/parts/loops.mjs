@@ -25,6 +25,43 @@ export default async function loops({ page, step, shot }) {
   await page.keyboard.press('Meta+z');
   assert.deepEqual(await page.evaluate(() => window.roam.seq.loop.notes.map((n) => n.note)), [60, 60]);
 
+  step('when the sound comes out late, what you play with it is recorded where you heard it, and the keys light with it');
+  const late = await page.evaluate(async () => {
+    const { engine, seq } = window.roam;
+    const own = Object.getOwnPropertyDescriptor(AudioContext.prototype, 'outputLatency');
+    Object.defineProperty(AudioContext.prototype, 'outputLatency', { configurable: true, get: () => 0.3 });
+    const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'KeyG' }));
+    const until = async (test) => {
+      while (!test()) await new Promise((r) => setTimeout(r, 4));
+      return engine.ctx.currentTime;
+    };
+    const starts = [];
+    const playAt = engine.playAt;
+    engine.playAt = (note, velocity, start, ...rest) => {
+      if (note === 60) starts.push({ start, step: starts.length % 2 ? 8 : 0 });
+      playAt.call(engine, note, velocity, start, ...rest);
+    };
+    const dot = document.querySelector('.key[data-note="60"]');
+    seq.stop();
+    await until(() => !dot.classList.contains('on'));
+    document.querySelector('#rec').click();
+    const lit = await until(() => dot.classList.contains('on'));
+    const { start, step } = await until(() => starts.length > 1).then(() => starts[1]);
+    await until(() => engine.ctx.currentTime >= start + 0.3);
+    key('keydown');
+    await until(() => engine.ctx.currentTime >= start + 0.4);
+    key('keyup');
+    const played = seq.loop.notes.find((n) => n.note === 55);
+    document.querySelector('#rec').click();
+    engine.playAt = playAt;
+    Object.defineProperty(AudioContext.prototype, 'outputLatency', own);
+    return { heard: step, recorded: played?.step, lightAfter: lit - starts[0].start };
+  });
+  assert.equal(late.recorded, late.heard);
+  assert.ok(Math.abs(late.lightAfter - 0.3) < 0.08, `the key lit ${late.lightAfter}s after its note began`);
+  await page.keyboard.press('Meta+z');
+  assert.deepEqual(await page.evaluate(() => window.roam.seq.loop.notes.map((n) => n.note)), [60, 60]);
+
   step('dup copies the loop and plays the copy in its place from the next bar, without a break');
   await page.click('#dup');
   assert.equal(await page.evaluate(() => window.roam.seq.song.current), 1);
@@ -67,6 +104,14 @@ export default async function loops({ page, step, shot }) {
   await page.waitForFunction((c) => c.every((x) => window.played.has(x)), cutoffs, { timeout: 6000 });
   await page.waitForFunction(() => window.roam.seq.song.current === 1, null, { timeout: 4000 });
   assert.equal(await page.textContent('#preset-name'), 'fog bank');
+
+  step('a sound named while the chain moves on is the one you were naming');
+  await page.click('#save');
+  await page.waitForFunction(() => window.roam.seq.song.current === 0, null, { timeout: 6000 });
+  await page.fill('#save-name', 'my fog');
+  await page.press('#save-name', 'Enter');
+  assert.deepEqual(await page.evaluate(() => window.roam.seq.song.loops.slice(0, 2).map((l) => l.sound.name)), ['amber keys', 'my fog']);
+  assert.equal(await page.evaluate(() => window.roam.state.user[0].patch.cutoff), cutoffs[1]);
   await page.click('#play');
   await page.click('#chain');
   await page.keyboard.press('1');
@@ -129,7 +174,7 @@ export default async function loops({ page, step, shot }) {
   await page.hover('.loop[data-loop="1"]');
   await page.click('.loop[data-loop="1"] .loop-remove');
   assert.equal(await page.evaluate(() => window.roam.seq.song.loops[1].notes.length), 0);
-  assert.equal(await page.textContent('.loop[data-loop="1"] .loop-sound'), 'fog bank');
+  assert.equal(await page.textContent('.loop[data-loop="1"] .loop-sound'), 'my fog');
   await page.click('#undo');
   assert.equal(await page.evaluate(() => window.roam.seq.song.loops[1].notes.length), 2);
 

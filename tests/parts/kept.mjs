@@ -12,7 +12,11 @@ export default async function kept({ page, step }) {
     await p.fill('#place-input', name);
     await p.press('#place-input', 'Enter');
   };
-  page.on('dialog', (d) => d.accept());
+  const asked = [];
+  page.on('dialog', (d) => {
+    asked.push(d.type());
+    return d.accept();
+  });
   await page.mouse.click(1000, 30);
 
   step('an empty place is kept once its sounds were shaped, and not when it was left as it was');
@@ -91,4 +95,39 @@ export default async function kept({ page, step }) {
   await page.goto(url);
   await ready(page);
   assert.deepEqual(await mine(), ['elsewhere', 'oasis']);
+
+  step('when the browser has no room left a sign says so, closing the tab asks first, and it goes once there is room');
+  const sign = page.locator('#unsaved');
+  const inStorage = (name) => run((n) => (localStorage.getItem('roam:v1') ?? '').includes(n), name);
+  assert.equal(await sign.isVisible(), false);
+  await run(() => {
+    let filler = '';
+    for (let size = 2 ** 23; size >= 1; size /= 2) {
+      try {
+        localStorage.setItem('filler', filler + ' '.repeat(size));
+        filler += ' '.repeat(size);
+      } catch {
+        continue;
+      }
+    }
+  });
+  await saveAs(page, 'no room for this one');
+  await sign.waitFor();
+  assert.match(await sign.getAttribute('title'), /only in this tab.*export/);
+  asked.length = 0;
+  await page.reload();
+  await ready(page);
+  assert.deepEqual(asked, ['beforeunload']);
+  assert.deepEqual([await sign.isVisible(), await mine()], [false, ['elsewhere', 'oasis']]);
+  await saveAs(page, 'room for this one');
+  await sign.waitFor();
+  await run(() => localStorage.removeItem('filler'));
+  await page.fill('#bpm', '111');
+  await page.press('#bpm', 'Enter');
+  await sign.waitFor({ state: 'hidden' });
+  assert.equal(await inStorage('room for this one'), true);
+  asked.length = 0;
+  await page.reload();
+  await ready(page);
+  assert.deepEqual([asked, await mine()], [[], ['room for this one', 'elsewhere', 'oasis']]);
 }
