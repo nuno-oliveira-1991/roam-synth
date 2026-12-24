@@ -2,7 +2,13 @@ import { clamp, type Macros, type Patch } from './patch.ts';
 import { ROOMS, Strip, type Shared } from './strip.ts';
 import { Voice } from './voice.ts';
 
-const MAX_VOICES = 64;
+const MAX_VOICES = 96;
+
+const QUICKEST = 0.03;
+
+const fadeTime = (at: number, until: number, share: number): number => Math.max(QUICKEST, (until - at) * share);
+
+export type Trail = (note: number, velocity: number, start: number, end: number, patch: Patch, group: number) => void;
 
 const RING_OUT = 14;
 
@@ -203,7 +209,11 @@ export class Engine {
   }
 
   playAt(note: number, velocity: number, start: number, end: number, patch: Patch, group: number): void {
-    const voice = this.add(note, velocity, start, true, patch, this.strip(group));
+    this.playOn(this.strip(group), note, velocity, start, end, patch);
+  }
+
+  private playOn(strip: Strip, note: number, velocity: number, start: number, end: number, patch: Patch): void {
+    const voice = this.add(note, velocity, start, true, patch, strip);
     voice.release(Math.max(start + 0.01, end));
   }
 
@@ -217,13 +227,23 @@ export class Engine {
     this.updateHiss();
   }
 
-  leave(at: number): void {
-    for (const v of this.voices) if (v.seq) v.release(at, true);
+  leave(at: number, until = at, share = 1): Trail {
+    const old = this.strips;
+    if (until > at) for (const strip of old.values()) strip.fade(0, until - fadeTime(at, until, share), until);
+    else for (const v of this.voices) if (v.seq) v.release(at, true);
     const ringing = new Set(this.voices.map((v) => v.strip));
-    for (const strip of this.strips.values()) this.leaving.push({ strip, until: (ringing.has(strip) ? at : strip.lastSound) + RING_OUT });
+    for (const strip of this.strips.values()) this.leaving.push({ strip, until: (until > at || ringing.has(strip) ? until : strip.lastSound) + RING_OUT });
     this.strips = new Map();
     this.updateHiss();
     this.sweep();
+    return (note, velocity, start, end, patch, group) => {
+      const strip = old.get(group);
+      if (strip) this.playOn(strip, note, velocity, start, end, patch);
+    };
+  }
+
+  enter(at: number, until: number, share = 1): void {
+    for (const strip of this.strips.values()) strip.fade(1, at, at + fadeTime(at, until, share), 0);
   }
 
   click(time: number, accent: boolean): void {

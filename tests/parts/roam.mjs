@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export default async function roam({ page, step }) {
+export default async function roam({ page, step, shot }) {
   await page.click('.place[data-id="desert:first light"] .preset-pick');
   const near = (i) => page.evaluate((k) => window.roam.engine.strip(k).near, i);
 
@@ -16,45 +16,54 @@ export default async function roam({ page, step }) {
   assert.ok(inked > 0.01, `the canvas has lines (${inked})`);
 
   step('a line is drawn wherever the land crosses its height, and nowhere else');
-  const land = await page.evaluate(async () => {
+  const lands = await page.evaluate(async () => {
+    const { LANDS } = await import('/src/lands.ts');
     const { Contour } = await import('/src/ui/contour.ts');
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'position:fixed;width:300px;height:200px';
-    document.body.append(canvas);
-    const hills = [{ x: 0.3, y: 0.4, height: 1.4, width: 0.42 }, { x: 0.8, y: 0.7, height: 0.5, width: 0.16 }];
-    let shaped = 0;
-    let painted = 0;
-    const read = () => {
-      shaped++;
-      return { macros: { tone: 0.5, space: 0.5, motion: 0.5, color: 0.5 }, level: 0.2, hills };
+    const survey = async (land) => {
+      const canvas = document.createElement('canvas');
+      canvas.style.cssText = 'position:fixed;width:300px;height:200px';
+      document.body.append(canvas);
+      const hills = [{ x: 0.3, y: 0.4, height: 1.4, width: 0.42 }, { x: 0.8, y: 0.7, height: 0.5, width: 0.16 }];
+      let shaped = 0;
+      let painted = 0;
+      const read = () => {
+        shaped++;
+        return { macros: { tone: 0.5, space: 0.5, motion: 0.5, color: 0.5 }, level: 0.2, hills, land };
+      };
+      const contour = new Contour(canvas, read, () => painted++);
+      await new Promise((r) => setTimeout(r, 600));
+      contour.setAnimated(false);
+      const { field, cols, rows, lines } = contour;
+      const at = (x, y) => {
+        const [i, j] = [Math.floor(x + 1e-6), Math.floor(y + 1e-6)];
+        const [u, v] = [Math.max(0, x - i), Math.max(0, y - j)];
+        const h = (a, b) => field[Math.min(rows - 1, b) * cols + Math.min(cols - 1, a)];
+        return u > 1e-4 ? h(i, j) * (1 - u) + h(i + 1, j) * u : h(i, j) * (1 - v) + h(i, j + 1) * v;
+      };
+      let off = 0;
+      let missing = 0;
+      for (const { height, points, used } of lines) {
+        for (let n = 0; n < used; n += 2) off = Math.max(off, Math.abs(at(points[n] / 7, points[n + 1] / 7) - height));
+        let crossings = 0;
+        const cross = (a, b, edge) => (crossings += a > height !== b > height ? (edge ? 1 : 2) : 0);
+        for (let j = 0; j < rows; j++) for (let i = 0; i + 1 < cols; i++) cross(field[j * cols + i], field[j * cols + i + 1], j === 0 || j === rows - 1);
+        for (let j = 0; j + 1 < rows; j++) for (let i = 0; i < cols; i++) cross(field[j * cols + i], field[(j + 1) * cols + i], i === 0 || i === cols - 1);
+        missing += Math.abs(crossings - used / 2);
+      }
+      canvas.remove();
+      return { land, off, missing, bare: lines.filter((l) => !l.used).length, ends: lines.reduce((sum, l) => sum + l.used / 2, 0), shaped, painted };
     };
-    const contour = new Contour(canvas, read, () => painted++);
-    await new Promise((r) => setTimeout(r, 600));
-    contour.setAnimated(false);
-    const { field, cols, rows, lines } = contour;
-    const at = (x, y) => {
-      const [i, j] = [Math.floor(x + 1e-6), Math.floor(y + 1e-6)];
-      const [u, v] = [Math.max(0, x - i), Math.max(0, y - j)];
-      const h = (a, b) => field[Math.min(rows - 1, b) * cols + Math.min(cols - 1, a)];
-      return u > 1e-4 ? h(i, j) * (1 - u) + h(i + 1, j) * u : h(i, j) * (1 - v) + h(i, j + 1) * v;
-    };
-    let off = 0;
-    let missing = 0;
-    for (const { height, points, used } of lines) {
-      for (let n = 0; n < used; n += 2) off = Math.max(off, Math.abs(at(points[n] / 7, points[n + 1] / 7) - height));
-      let crossings = 0;
-      const cross = (a, b, edge) => (crossings += a > height !== b > height ? (edge ? 1 : 2) : 0);
-      for (let j = 0; j < rows; j++) for (let i = 0; i + 1 < cols; i++) cross(field[j * cols + i], field[j * cols + i + 1], j === 0 || j === rows - 1);
-      for (let j = 0; j + 1 < rows; j++) for (let i = 0; i < cols; i++) cross(field[j * cols + i], field[(j + 1) * cols + i], i === 0 || i === cols - 1);
-      missing += Math.abs(crossings - used / 2);
-    }
-    canvas.remove();
-    return { off, missing, bare: lines.filter((l) => !l.used).length, ends: lines.reduce((sum, l) => sum + l.used / 2, 0), shaped, painted };
+    const out = [];
+    for (const land of LANDS) out.push(await survey(land));
+    return out;
   });
-  assert.ok(land.ends > 200 && land.bare === 0 && land.missing === 0 && land.off < 0.001, JSON.stringify(land));
+  for (const land of lands) assert.ok(land.ends > 200 && land.missing === 0 && land.off < 0.001, JSON.stringify(land));
+  assert.equal(new Set(lands.map((l) => l.ends)).size, lands.length);
+  const land = lands[0];
+  assert.equal(land.bare, 0);
 
   step('the land is shaped at most some thirty times a second, and drawn on every frame');
-  assert.ok(land.shaped > 5 && land.shaped < 25 && land.painted > land.shaped * 1.5, JSON.stringify(land));
+  assert.ok(lands.every((l) => l.shaped > 5 && l.shaped < 25 && l.painted > l.shaped * 1.5), JSON.stringify(lands));
   const box = await page.locator('#contour').boundingBox();
   const to = (x, y) => [box.x + x * box.width, box.y + y * box.height];
 
@@ -92,6 +101,25 @@ export default async function roam({ page, step }) {
   await page.mouse.move(...to(0.92, 0.9), { steps: 8 });
   await page.mouse.up();
   assert.ok((await page.evaluate(() => window.roam.seq.song.route.length)) > 5);
+  const path = () => page.evaluate(() => window.roam.seq.song.route.map((p) => ({ ...p })));
+  const drawn = await path();
+  await page.mouse.move(...to(0.5, 0.85));
+  assert.match(await page.getAttribute('#contour', 'title'), /pull it into shape/);
+  await page.mouse.down();
+  await page.mouse.move(...to(0.5, 0.6), { steps: 5 });
+  await page.mouse.up();
+  const pulled = await path();
+  const highest = (r) => Math.min(...r.map((p) => p.y));
+  assert.ok(Math.abs(highest(pulled) - 0.6) < 0.05 && highest(drawn) > 0.8, `${highest(drawn)} ${highest(pulled)}`);
+  assert.ok(Math.min(...pulled.map((p) => Math.hypot(p.x - 0.1, p.y - 0.9))) < 0.02);
+  await page.waitForTimeout(80);
+  await shot('path');
+  await page.click('#path-undo');
+  assert.deepEqual(await path(), drawn);
+  await page.click('#route-clear');
+  assert.deepEqual(await path(), []);
+  await page.keyboard.press('Meta+z');
+  assert.deepEqual(await path(), drawn);
   const worn = await page.evaluate(async () => {
     const { thin } = await import('/src/walk.ts');
     return [30, 62].map((slow) => {

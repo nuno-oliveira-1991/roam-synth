@@ -103,7 +103,7 @@ export default async function keys({ page, step, shot }) {
   await page.click('.chip[data-filter="all"]');
 
   step('every setting has a knob; turning one changes the patch, reaches a held note and marks the preset edited');
-  assert.equal(await page.locator('#deck .knob').count(), 32);
+  assert.equal(await page.locator('#deck .knob').count(), 33);
   await page.keyboard.down('a');
   await page.waitForFunction(() => window.roam.engine.sounding === 1);
   const heldCutoff = () => page.evaluate(() => window.roam.engine.voices[0].filter.frequency.value);

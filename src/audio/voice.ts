@@ -1,6 +1,7 @@
 import { Envelope } from './envelope.ts';
 import { clamp, type Patch, type Wave } from './patch.ts';
 import type { Strip } from './strip.ts';
+import { setWave } from './waves.ts';
 
 export interface Wiring {
   out: AudioNode;
@@ -9,7 +10,7 @@ export interface Wiring {
   noise: AudioBuffer;
 }
 
-const WEIGHT: Record<Wave, number> = { sine: 1, triangle: 0.95, sawtooth: 0.6, square: 0.45 };
+const WEIGHT: Record<Wave, number> = { sine: 1, triangle: 0.95, sawtooth: 0.6, square: 0.45, reed: 1, string: 1, choir: 1, glass: 1, organ: 1, pulse: 1 };
 
 const SMOOTH = 0.03;
 
@@ -24,6 +25,7 @@ interface Osc {
   osc: OscillatorNode;
   level: GainNode;
   drift: number;
+  wave: Wave;
 }
 
 export class Voice {
@@ -43,6 +45,8 @@ export class Voice {
   private readonly a: Osc;
   private readonly b: Osc;
   private readonly sub: Osc;
+  private readonly twin: Osc | null;
+  private readonly sides: { left: StereoPannerNode; right: StereoPannerNode } | null;
   private readonly bFreq: number;
   private readonly noise: GainNode;
   private readonly fm: GainNode;
@@ -69,7 +73,7 @@ export class Voice {
     this.filter.connect(this.amp).connect(wiring.out);
 
     const glideFrom = patch.glide > 0.001 && from !== null && from !== note ? hz(from) / f : 1;
-    const osc = (freq: number, drift: number): Osc => {
+    const osc = (freq: number, drift: number, into: AudioNode = this.filter): Osc => {
       const o = ctx.createOscillator();
       o.frequency.value = freq;
       if (patch.pitchEnv !== 0) {
@@ -80,18 +84,22 @@ export class Voice {
         o.frequency.exponentialRampToValueAtTime(freq, time + patch.glide);
       }
       const level = ctx.createGain();
-      o.connect(level).connect(this.filter);
+      o.connect(level).connect(into);
       wiring.bend.connect(o.detune);
       this.sources.push(o);
-      return { osc: o, level, drift };
+      return { osc: o, level, drift, wave: 'sine' };
     };
     const random = () => Math.random() * 2 - 1;
-    this.a = osc(f, random());
+    this.sides = patch.wide > 0 ? { left: ctx.createStereoPanner(), right: ctx.createStereoPanner() } : null;
+    this.sides?.left.connect(this.filter);
+    this.sides?.right.connect(this.filter);
+    this.a = osc(f, random(), this.sides?.left);
+    this.twin = this.sides ? osc(f, random(), this.sides.right) : null;
     this.b = osc(this.bFreq, random());
     this.sub = osc(f / 2, random() * 0.5);
-    this.sub.osc.type = 'sine';
     this.fm = ctx.createGain();
     this.b.osc.connect(this.fm).connect(this.a.osc.frequency);
+    if (this.twin) this.fm.connect(this.twin.osc.frequency);
 
     const n = ctx.createBufferSource();
     n.buffer = wiring.noise;
@@ -158,12 +166,19 @@ export class Voice {
     const spread = p.detune * (0.4 + color * 1.2);
     const mix = clamp(p.mix + (color - 0.5) * 0.3, 0, 1);
     if (this.filter.type !== p.filterType) this.filter.type = p.filterType;
-    if (this.a.osc.type !== p.oscA) this.a.osc.type = p.oscA;
-    if (this.b.osc.type !== p.oscB) this.b.osc.type = p.oscB;
+    this.wave(this.a, p.oscA);
+    this.wave(this.b, p.oscB);
     put(this.filter.Q, p.resonance, now);
     this.baseCutoff = p.cutoff * 2 ** (((this.note - 60) / 12) * p.keyTrack);
     put(this.filter.frequency, clamp(this.baseCutoff * toneMult, 30, 18000), now);
     put(this.a.level.gain, Math.cos((mix * Math.PI) / 2) * WEIGHT[p.oscA] * p.body, now);
+    if (this.twin && this.sides) {
+      this.wave(this.twin, p.oscA);
+      put(this.twin.level.gain, Math.cos((mix * Math.PI) / 2) * WEIGHT[p.oscA] * p.body, now);
+      put(this.twin.osc.detune, this.twin.drift * p.drift + spread * 0.65, now);
+      put(this.sides.left.pan, -p.wide, now);
+      put(this.sides.right.pan, p.wide, now);
+    }
     put(this.b.level.gain, Math.sin((mix * Math.PI) / 2) * WEIGHT[p.oscB] * p.body, now);
     put(this.sub.level.gain, p.sub * 0.7 * p.body, now);
     put(this.a.osc.detune, this.a.drift * p.drift - spread / 2, now);
@@ -173,8 +188,14 @@ export class Voice {
     put(this.fm.gain, p.fm > 0.001 ? p.fm ** 2 * 6 * this.bFreq : 0, now);
   }
 
+  private wave(o: Osc, wave: Wave): void {
+    if (o.wave === wave) return;
+    o.wave = wave;
+    setWave(o.osc, wave);
+  }
+
   private cleanup(): void {
-    for (const o of [this.a, this.b, this.sub]) this.wiring.bend.disconnect(o.osc.detune);
+    for (const o of [this.a, this.b, this.sub, ...(this.twin ? [this.twin] : [])]) this.wiring.bend.disconnect(o.osc.detune);
     this.wiring.filterLfo.disconnect(this.filter.detune);
     this.amp.disconnect();
     this.onEnd();

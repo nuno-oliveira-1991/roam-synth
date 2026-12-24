@@ -5,8 +5,71 @@
   --faint: #4a4a4a;
   --line: #1f1f1f;
   --line2: #333;
+  --hover: #0a0a0a;
+  --low: #fff;
+  --high: #fff;
   --font: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: dark;
+}
+
+:root[data-theme='desert'] {
+  --bg: #0e0805;
+  --fg: #f6dfbd;
+  --dim: #b08d6a;
+  --faint: #604834;
+  --line: #24180f;
+  --line2: #402c1d;
+  --hover: #170e08;
+  --low: #a34a26;
+  --high: #f7b85c;
+}
+
+:root[data-theme='jungle'] {
+  --bg: #040b07;
+  --fg: #dcefd2;
+  --dim: #82a184;
+  --faint: #3f5a45;
+  --line: #102015;
+  --line2: #21392a;
+  --hover: #08140d;
+  --low: #1f7a54;
+  --high: #cfe36e;
+}
+
+:root[data-theme='ancient'] {
+  --bg: #0b0a08;
+  --fg: #ece4d3;
+  --dim: #a0957f;
+  --faint: #565042;
+  --line: #1f1c16;
+  --line2: #38332a;
+  --hover: #14120e;
+  --low: #47857a;
+  --high: #dfba70;
+}
+
+:root[data-theme='space'] {
+  --bg: #05060f;
+  --fg: #e0e4fa;
+  --dim: #8b90b8;
+  --faint: #454a70;
+  --line: #14172b;
+  --line2: #272c4a;
+  --hover: #0b0d1a;
+  --low: #5c4cc0;
+  --high: #a9d0ff;
+}
+
+:root[data-theme='water'] {
+  --bg: #030b10;
+  --fg: #d5edf2;
+  --dim: #7ba0ac;
+  --faint: #3b5964;
+  --line: #0e2029;
+  --line2: #1d3844;
+  --hover: #07151c;
+  --low: #22709a;
+  --high: #97ece4;
 }
 
 * {
@@ -283,7 +346,7 @@ main {
 }
 
 .loop:hover {
-  background: #0a0a0a;
+  background: var(--hover);
 }
 
 .loop.current {
@@ -452,13 +515,34 @@ main {
 }
 
 #trip-list {
-  max-height: 132px;
+  max-height: 32vh;
   overflow-y: auto;
 }
 
 .stop-n {
   flex: none;
   width: 2ch;
+  color: var(--faint);
+}
+
+.stop.dragged {
+  opacity: 0.4;
+}
+
+.stop.before {
+  box-shadow: 0 -1px 0 var(--fg);
+}
+
+.stop.after {
+  box-shadow: 0 1px 0 var(--fg);
+}
+
+.stop .preset-pick {
+  touch-action: pan-x;
+}
+
+#trip-length {
+  margin-left: 1ch;
   color: var(--faint);
 }
 
@@ -546,7 +630,7 @@ main {
 }
 
 .preset:hover {
-  background: #0a0a0a;
+  background: var(--hover);
 }
 
 .preset.current {
@@ -639,7 +723,8 @@ main {
   touch-action: none;
 }
 
-#contour {
+#contour,
+#world {
   position: absolute;
   inset: 0;
   width: 100%;

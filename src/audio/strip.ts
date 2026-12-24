@@ -30,6 +30,20 @@ export function roomMix(seconds: number): number[] {
   return mix;
 }
 
+interface Fade {
+  from: number;
+  to: number;
+  start: number;
+  end: number;
+}
+
+const FADE_STEPS = 24;
+
+function faded({ from, to, start, end }: Fade, at: number): number {
+  const t = end > start ? clamp((at - start) / (end - start), 0, 1) : 1;
+  return Math.sqrt(from * from * (1 - t) + to * to * t);
+}
+
 export class Strip {
   readonly index: number;
   readonly live: Wiring;
@@ -48,6 +62,8 @@ export class Strip {
   private readonly ends: AudioNode[] = [];
   private readonly liveIn: GainNode;
   private readonly seqIn: GainNode;
+  private readonly fader: GainNode;
+  private fading: Fade = { from: 1, to: 1, start: 0, end: 0 };
   private readonly tremolo: { osc: OscillatorNode; depth: GainNode };
   private readonly air: BiquadFilterNode;
   private readonly nearGain: GainNode;
@@ -86,6 +102,8 @@ export class Strip {
 
     this.liveIn = ctx.createGain();
     this.seqIn = ctx.createGain();
+    this.fader = ctx.createGain();
+    this.seqIn.connect(this.fader);
     this.tremolo = this.lfo(4);
     this.tremolo.depth.connect(this.liveIn.gain);
     this.tremolo.depth.connect(this.seqIn.gain);
@@ -113,7 +131,7 @@ export class Strip {
     const tape = ctx.createDelay(0.05);
     tape.delayTime.value = 0.006;
     this.liveIn.connect(this.drive);
-    this.seqIn.connect(this.air).connect(this.nearGain).connect(this.nearPan).connect(this.drive);
+    this.fader.connect(this.air).connect(this.nearGain).connect(this.nearPan).connect(this.drive);
     this.drive.connect(shaper).connect(this.makeup).connect(this.low).connect(this.high).connect(tape);
     this.wow = this.wobble(0.45, tape.delayTime);
     this.flutter = this.wobble(6.1, tape.delayTime);
@@ -141,7 +159,7 @@ export class Strip {
 
     this.revSend = ctx.createGain();
     this.panner.connect(this.revSend);
-    this.seqIn.connect(this.far).connect(this.revSend);
+    this.fader.connect(this.far).connect(this.revSend);
 
     this.delSend = ctx.createGain();
     this.delayL = ctx.createDelay(2);
@@ -213,6 +231,17 @@ export class Strip {
     this.panner.pan.setTargetAtTime(clamp(pan, -1, 1), now, 0.03);
     this.setFar(now, 0.03);
     this.setHiss(this.hissing);
+  }
+
+  fade(to: number, start: number, end: number, from = faded(this.fading, start)): void {
+    this.fading = { from, to, start, end };
+    const { gain } = this.fader;
+    gain.cancelScheduledValues(start);
+    gain.setValueAtTime(from, start);
+    for (let i = 1; i <= FADE_STEPS; i++) {
+      const at = start + ((end - start) * i) / FADE_STEPS;
+      gain.linearRampToValueAtTime(faded(this.fading, at), at);
+    }
   }
 
   hear(near: number, pan: number, at: number, smooth: number): void {

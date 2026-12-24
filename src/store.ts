@@ -1,13 +1,23 @@
 import { cleanMacros, cleanPatch, type Preset } from './audio/patch.ts';
 import { FACTORY } from './audio/presets.ts';
+import { themeOf, type Theme } from './lands.ts';
 import { PLACES, soundOf, type Place } from './places.ts';
 import { cleanSong, emptySong, type Song, type Sound } from './sequencer.ts';
 
-export type View = 'map' | 'roll';
+export type View = 'map' | 'roll' | 'world';
 
 export type Side = 'places' | 'sounds';
 
-export const STOP_CHOICES = [4, 8, 16, 32] as const;
+export const STOP_CHOICES = [4, 8, 16, 32, 64, 128] as const;
+
+export const BLEND_CHOICES = [0, 1, 2, 4, 8] as const;
+
+export const FADE_CHOICES = [
+  { share: 0, name: 'abrupt', help: 'both places play together at full level for the whole blend, then the old one stops dead' },
+  { share: 0.25, name: 'short', help: 'the new place rises over the first quarter of the blend, the old one falls over the last quarter' },
+  { share: 0.5, name: 'half', help: 'the new place rises over the first half of the blend, the old one falls over the second' },
+  { share: 1, name: 'long', help: 'one place slowly turns into the other over the whole blend' },
+] as const;
 
 export interface Stop {
   id: string;
@@ -27,6 +37,7 @@ export interface Saved {
   user: Preset[];
   volume: number;
   view: View;
+  theme: Theme;
   low: number;
   song: Song;
   side: Side;
@@ -35,6 +46,8 @@ export interface Saved {
   visit: string;
   places: Place[];
   trip: Stop[];
+  blend: number;
+  fade: number;
 }
 
 export interface News {
@@ -54,6 +67,7 @@ export const DEFAULTS: Saved = {
   user: [],
   volume: 0.8,
   view: 'roll',
+  theme: 'place',
   low: 48,
   song: emptySong(FIRST),
   side: 'places',
@@ -62,6 +76,8 @@ export const DEFAULTS: Saved = {
   visit: 'mine:0',
   places: [],
   trip: [],
+  blend: 2,
+  fade: 1,
 };
 
 export function cleanPlace(raw: unknown): Place | null {
@@ -117,19 +133,26 @@ function clean(r: Record<string, unknown> | null): Saved {
   const places = cleanPlaces(r.places);
   const known = new Set([...PLACES, ...places].map((p) => p.id));
   const placeId = typeof r.placeId === 'string' && known.has(r.placeId) ? r.placeId : '';
+  const factory = PLACES.find((p) => p.id === placeId);
+  const song = cleanSong(r.song, fallback);
+  const lands = r.song && typeof r.song === 'object' && 'land' in r.song;
+  if (factory && !lands) song.land = factory.song.land;
   return {
     starred: Array.isArray(r.starred) ? r.starred.filter((s): s is string => typeof s === 'string') : [],
     user,
     volume: num(r.volume, DEFAULTS.volume, 0, 1),
-    view: r.view === 'map' ? 'map' : 'roll',
+    view: r.view === 'map' || r.view === 'world' ? r.view : 'roll',
+    theme: themeOf(r.theme),
     low: Math.round(num(r.low, DEFAULTS.low, 24, 72) / 12) * 12,
-    song: cleanSong(r.song, fallback),
+    song,
     side: r.side === 'sounds' ? 'sounds' : 'places',
     placeId,
     edited: r.edited !== false || placeId !== r.placeId,
     visit: typeof r.visit === 'string' && r.visit.startsWith('mine:') ? r.visit : DEFAULTS.visit,
     places,
     trip: cleanTrip(r.trip, known),
+    blend: BLEND_CHOICES.find((b) => b === r.blend) ?? DEFAULTS.blend,
+    fade: FADE_CHOICES.find((f) => f.share === r.fade)?.share ?? DEFAULTS.fade,
   };
 }
 

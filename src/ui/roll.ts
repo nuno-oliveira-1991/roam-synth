@@ -1,6 +1,7 @@
 import { snap } from '../scales.ts';
 import type { Loop, SeqNote } from '../sequencer.ts';
 import { STEPS_PER_BAR, stepsOf, withoutDoubles } from '../sequencer.ts';
+import { inkOf, mix, type Ink } from './ink.ts';
 import { layout, noteName } from './keyboard.ts';
 
 export type Tool = 'draw' | 'lasso' | 'erase';
@@ -31,6 +32,19 @@ function inside(x: number, y: number, path: [number, number][]): boolean {
   return hit;
 }
 
+const SHOWN = 8 * STEPS_PER_BAR;
+
+const SCROLL = 0.15;
+
+const SHADE = { home: 42 / 255, key: 18 / 255, bar: 58 / 255, beat: 31 / 255, step: 14 / 255 };
+
+type Shades = Record<keyof typeof SHADE, string>;
+
+function shadesOf({ bg, fg }: Ink): Shades {
+  const at = (t: number): string => mix(bg, fg, t);
+  return { home: at(SHADE.home), key: at(SHADE.key), bar: at(SHADE.bar), beat: at(SHADE.beat), step: at(SHADE.step) };
+}
+
 export class Roll {
   tool: Tool = 'draw';
   readonly selection = new Set<SeqNote>();
@@ -44,8 +58,13 @@ export class Roll {
   private keys = layout(48);
   private playhead: number | null = null;
   private drag: Drag | null = null;
+  private top = 0;
+  private over = false;
+  private wheeled = 0;
   private ghost: { note: number; step: number } | null = null;
   private lastLength = 1;
+  private ink: Ink;
+  private shades: Shades;
   private width = 1;
   private height = 1;
 
@@ -55,13 +74,19 @@ export class Roll {
     if (!g) throw new Error('no 2d canvas');
     this.g = g;
     this.events = events;
+    this.ink = inkOf(canvas);
+    this.shades = shadesOf(this.ink);
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.wire();
   }
 
   set(loop: Loop, low: number): void {
-    if (loop !== this.loop) this.select([]);
+    if (loop !== this.loop) {
+      this.select([]);
+      this.top = 0;
+    }
     this.loop = loop;
+    this.scroll(this.top);
     if (low !== this.low) {
       this.low = low;
       this.keys = layout(low);
@@ -76,6 +101,12 @@ export class Roll {
     this.draw();
   }
 
+  restyle(): void {
+    this.ink = inkOf(this.canvas);
+    this.shades = shadesOf(this.ink);
+    this.draw();
+  }
+
   setTool(tool: Tool): void {
     this.tool = tool;
     this.canvas.dataset.tool = tool;
@@ -86,6 +117,7 @@ export class Roll {
   setPlayhead(step: number | null): void {
     if (step === this.playhead) return;
     this.playhead = step;
+    if (step !== null && !this.over && !this.drag && (step < this.top || step >= this.top + this.shown)) this.scroll(Math.floor(step / this.shown) * this.shown);
     this.draw();
   }
 
@@ -123,6 +155,7 @@ export class Roll {
       n.step += by;
       n.note = Math.max(0, Math.min(127, n.note + semitones));
     }
+    if (first + by < this.top || first + by >= this.top + this.shown) this.scroll(first + by);
     this.settle(loop, sel);
     if (semitones && sel[0]) this.events.preview(sel[0].note);
     this.events.changed();
@@ -175,8 +208,16 @@ export class Roll {
     return this.loop ? stepsOf(this.loop) : STEPS_PER_BAR;
   }
 
+  private get shown(): number {
+    return Math.min(SHOWN, this.total);
+  }
+
+  private scroll(top: number): void {
+    this.top = Math.max(0, Math.min(this.total - this.shown, Math.round(top)));
+  }
+
   private get row(): number {
-    return this.height / this.total;
+    return this.height / this.shown;
   }
 
   private column(note: number): { x: number; w: number } | null {
@@ -205,7 +246,7 @@ export class Roll {
   }
 
   private stepAt(y: number): number {
-    return Math.max(0, Math.min(this.total - 1, Math.floor(y / this.row)));
+    return Math.max(0, Math.min(this.total - 1, this.top + Math.floor(y / this.row)));
   }
 
   private noteAt(x: number, y: number): SeqNote | null {
@@ -223,12 +264,13 @@ export class Roll {
   }
 
   private onTail(n: SeqNote, y: number): boolean {
-    const end = (n.step + n.length) * this.row;
+    const end = (n.step + n.length - this.top) * this.row;
     return y > end - Math.max(4, Math.min(this.row * 0.5, 10));
   }
 
   draw(): void {
-    const { g, width: w, height: h } = this;
+    const { g, width: w, height: h, shades } = this;
+    const { fg, dim } = this.ink;
     const loop = this.loop;
     const total = this.total;
     const row = this.row;
@@ -236,38 +278,39 @@ export class Roll {
     for (const k of this.keys) {
       if (k.black) continue;
       const x = Math.round(k.x * w);
-      g.fillStyle = k.note % 12 === this.root ? '#2a2a2a' : '#121212';
+      g.fillStyle = k.note % 12 === this.root ? shades.home : shades.key;
       g.fillRect(x, 0, 1, h);
     }
-    for (let s = 0; s <= total; s++) {
+    const { top, shown } = this;
+    for (let s = top; s <= top + shown; s++) {
       if (row < 5 && s % 4) continue;
-      const y = Math.min(h - 1, Math.round(s * row));
-      g.fillStyle = s % STEPS_PER_BAR === 0 ? '#3a3a3a' : s % 4 === 0 ? '#1f1f1f' : '#0e0e0e';
+      const y = Math.min(h - 1, Math.round((s - top) * row));
+      g.fillStyle = s % STEPS_PER_BAR === 0 ? shades.bar : s % 4 === 0 ? shades.beat : shades.step;
       g.fillRect(0, y, w, 1);
     }
     const head = this.playhead;
     const rect = (n: { note: number; step: number; length: number }) => {
       const col = this.column(n.note);
       if (!col) return null;
-      const y = Math.round(n.step * row + 1);
+      const y = Math.round((n.step - top) * row + 1);
       return { x: Math.round(col.x - col.w / 2), y, w: Math.round(col.w), h: Math.max(2, Math.round(Math.min(n.length, total - n.step) * row - 2)) };
     };
     for (const n of loop?.notes ?? []) {
-      if (n.step >= total) continue;
+      if (n.step >= total || n.step >= top + shown || n.step + n.length <= top) continue;
       const r = rect(n);
       if (!r) {
-        g.fillStyle = '#8a8a8a';
-        g.fillRect(n.note < this.low ? 0 : w - 3, n.step * row + 1, 3, Math.max(1, n.length * row - 2));
+        g.fillStyle = dim;
+        g.fillRect(n.note < this.low ? 0 : w - 3, (n.step - top) * row + 1, 3, Math.max(1, n.length * row - 2));
         continue;
       }
       const on = head !== null && head >= n.step && head < n.step + n.length;
       const sel = this.selection.has(n);
       g.globalAlpha = on || sel ? 1 : 0.3 + 0.45 * n.velocity;
-      g.fillStyle = '#fff';
+      g.fillStyle = fg;
       g.fillRect(r.x, r.y, r.w, r.h);
       g.globalAlpha = 1;
       if (sel) {
-        g.strokeStyle = '#fff';
+        g.strokeStyle = fg;
         g.lineWidth = 1;
         g.strokeRect(r.x - 2.5, r.y - 2.5, r.w + 5, r.h + 5);
       }
@@ -275,7 +318,7 @@ export class Roll {
     if (this.ghost && !this.drag && this.tool === 'draw') {
       const r = rect({ ...this.ghost, length: Math.min(this.lastLength, total - this.ghost.step) });
       if (r) {
-        g.strokeStyle = '#8a8a8a';
+        g.strokeStyle = dim;
         g.setLineDash([2, 2]);
         g.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
         g.setLineDash([]);
@@ -283,7 +326,7 @@ export class Roll {
     }
     const d = this.drag;
     if (d?.mode === 'lasso' && d.path.length > 1) {
-      g.strokeStyle = '#fff';
+      g.strokeStyle = fg;
       g.setLineDash([3, 3]);
       g.beginPath();
       d.path.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
@@ -291,9 +334,13 @@ export class Roll {
       g.stroke();
       g.setLineDash([]);
     }
-    if (head !== null) {
-      g.fillStyle = '#fff';
-      g.fillRect(0, Math.round(head * row), w, 1);
+    if (head !== null && head >= top && head < top + shown) {
+      g.fillStyle = fg;
+      g.fillRect(0, Math.round((head - top) * row), w, 1);
+    }
+    if (total > shown) {
+      g.fillStyle = dim;
+      g.fillRect(w - 1, (top / total) * h, 1, (shown / total) * h);
     }
   }
 
@@ -330,6 +377,23 @@ export class Roll {
       const r = this.canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
+    this.canvas.addEventListener('pointerenter', () => (this.over = true));
+    this.canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.total <= this.shown || this.drag?.mode === 'lasso') return;
+        e.preventDefault();
+        this.wheeled += e.deltaY * SCROLL;
+        const by = Math.trunc(this.wheeled);
+        this.wheeled -= by;
+        this.ghost = null;
+        this.scroll(this.top + by);
+        const { x, y } = local(e);
+        this.events.hover(this.where(x, y));
+        this.draw();
+      },
+      { passive: false },
+    );
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('pointerdown', (e) => {
       const loop = this.loop;
@@ -447,6 +511,7 @@ export class Roll {
       }
     });
     this.canvas.addEventListener('pointerleave', () => {
+      this.over = false;
       this.ghost = null;
       this.events.hover('');
       this.draw();
@@ -467,7 +532,7 @@ export class Roll {
         const caught = this.loop.notes.filter((n) => {
           const col = this.column(n.note);
           if (!col) return false;
-          for (let s = 0; s < n.length; s++) if (inside(col.x, (n.step + s + 0.5) * row, d.path)) return true;
+          for (let s = 0; s < n.length; s++) if (inside(col.x, (n.step + s + 0.5 - this.top) * row, d.path)) return true;
           return false;
         });
         this.select(d.add ? [...this.selection, ...caught] : caught);

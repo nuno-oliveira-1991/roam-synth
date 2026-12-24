@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 function read(file) {
   const b = fs.readFileSync(file);
@@ -59,4 +62,42 @@ export default async function exports({ page, step }) {
     assert.match(d.suggestedFilename(), /^untitled-120bpm-[12]-amber-keys\.wav$/);
     assert.ok(Math.abs(stem.seconds - 4) < 0.001 && stem.peak > 0.05);
   }
+
+  step('export trip makes a zip with a loop for each place, and a list of the stops');
+  await page.keyboard.press('i');
+  assert.equal(await page.isDisabled('#trip-export'), true);
+  await page.evaluate(() => {
+    const { atlas, seq, state } = window.roam;
+    const made = (name, bpm) => {
+      const song = structuredClone(seq.song);
+      song.bpm = bpm;
+      return atlas.add(name, song).id;
+    };
+    const [a, b] = [made('été one', 120), made('two', 240)];
+    for (const id of [a, b, a]) atlas.addStop(id);
+    state.trip[1].bars = 64;
+    document.querySelector('[data-blend="4"]').click();
+    document.querySelector('[data-fade="short"]').click();
+    document.querySelector('#place-new').click();
+  });
+  const [zipped] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.click('#trip-export')]);
+  assert.equal(zipped.suggestedFilename(), 'roam-trip.zip');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roam-trip-'));
+  try {
+    const file = await zipped.path();
+    assert.match(execFileSync('unzip', ['-t', file], { encoding: 'utf8' }), /No errors detected/);
+    execFileSync('unzip', ['-q', file, '-d', dir]);
+    const plan = JSON.parse(fs.readFileSync(path.join(dir, 'trip.json'), 'utf8'));
+    const [one, two] = ['01-ete-one-120bpm.wav', '02-two-240bpm.wav'];
+    assert.deepEqual([plan.blendBars, plan.fadeShare, plan.stops.map((s) => s.file)], [4, 0.25, [one, two, one]]);
+    assert.deepEqual([plan.stops[1].stayBars, plan.stops[1].staySeconds, plan.stops[1].loopBars, plan.stops[1].loopSeconds], [64, 64, 2, 2]);
+    assert.equal(fs.readdirSync(dir).length, 3);
+    for (const [name, seconds] of [[one, 4], [two, 2]]) {
+      const song = read(path.join(dir, name));
+      assert.ok(Math.abs(song.seconds - seconds) < 0.001 && song.peak > 0.05, `${name} ${song.seconds}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+  await page.waitForFunction(() => document.querySelector('#trip-export')?.textContent === 'export trip' && !document.querySelector('#trip-export').disabled);
 }

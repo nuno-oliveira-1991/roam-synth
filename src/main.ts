@@ -1,17 +1,19 @@
 import './styles.css';
 import { Atlas, songOf, untitled } from './atlas.ts';
-import { bounce, audibleLoops } from './audio/bounce.ts';
+import { bounce, audibleLoops, roundBars } from './audio/bounce.ts';
 import { Doze } from './audio/doze.ts';
-import { Engine } from './audio/engine.ts';
+import { Engine, type Trail } from './audio/engine.ts';
 import { MACRO_HELP, MACROS, sameSound, type Macros, type Patch, type Preset } from './audio/patch.ts';
 import { FACTORY } from './audio/presets.ts';
 import { Tape } from './audio/tape.ts';
 import { download } from './audio/wav.ts';
+import { LAND_HELP, landOf, LANDS, THEMES, themeOf } from './lands.ts';
 import { startMidi } from './midi.ts';
+import { zip, type Entry } from './zip.ts';
 import { soundOf, type Place } from './places.ts';
 import { SCALES, snap } from './scales.ts';
-import { BAR_CHOICES, has, MIX, ROUTE_CHOICES, Sequencer, youAt, type Mix, type SeqNote, type Sound } from './sequencer.ts';
-import { cleanPlace, load, news, save, type Saved, type Side, type View } from './store.ts';
+import { BAR_CHOICES, has, MIX, ROUTE_CHOICES, Sequencer, STEPS_PER_BAR, youAt, type Mix, type SeqNote, type Sound } from './sequencer.ts';
+import { BLEND_CHOICES, cleanPlace, FADE_CHOICES, load, news, save, type Saved, type Side, type View } from './store.ts';
 import { Browser } from './ui/browser.ts';
 import { Deck } from './ui/deck.ts';
 import { $, button } from './ui/dom.ts';
@@ -21,6 +23,7 @@ import { LoopList } from './ui/loops.ts';
 import { TravelMap, type MapTool } from './ui/map.ts';
 import { PlaceList } from './ui/places.ts';
 import { Roll, type Tool } from './ui/roll.ts';
+import { WorldMap } from './ui/world.ts';
 import { hear, type Spot } from './walk.ts';
 
 declare global {
@@ -117,7 +120,8 @@ const seq = new Sequencer(state.song, {
   },
   onward: (bars) => atlas.onward(bars),
   arrive: (left) => atlas.arrive(left),
-  arrived: (time) => arrived(time),
+  blend: () => state.blend,
+  arrived: (time, until) => arrived(time, until),
   stopAll: () => {
     engine.stopSequenced();
     darken();
@@ -328,12 +332,37 @@ const travelMap = new TravelMap($<HTMLCanvasElement>('#contour'), {
     persist();
   },
   route: (route) => {
+    seq.remember();
     seq.song.route = route;
     const start = route[0];
     if (start && !seq.playing) seq.song.you = { ...start };
     setRoam(true);
     showMapTools();
   },
+});
+
+function stay(i: number, by: number): void {
+  atlas.stay(i, by);
+  showPlace();
+  persist();
+}
+
+const world = new WorldMap($<HTMLCanvasElement>('#world'), {
+  macros: () => sound().macros,
+  level: readLevel,
+  go: (place) => go(place),
+  draw: (places) => {
+    for (const p of places) atlas.addStop(p.id);
+    showPlace();
+    persist();
+  },
+  stay: (i, by) => stay(i, by),
+  insert: (place, after) => {
+    atlas.insertStop(place.id, after);
+    showPlace();
+    persist();
+  },
+  progress: () => Math.min(1, (seq.clock() ?? 0) / STEPS_PER_BAR / (state.trip[atlas.stop ?? 0]?.bars ?? 1)),
 });
 
 const keyboard = new Keyboard($('#keyboard'), {
@@ -406,6 +435,38 @@ for (const select of [rootSelect, scaleSelect]) {
     select.blur();
   });
 }
+
+const themeSelect = $<HTMLSelectElement>('#theme');
+const landSelect = $<HTMLSelectElement>('#land');
+themeSelect.append(...THEMES.map((t) => option(t.id, t.name)));
+landSelect.append(...LANDS.map((l) => option(l, l)));
+function showLand(): void {
+  const { land } = seq.song;
+  const colours = state.theme === 'place' ? land : state.theme;
+  themeSelect.value = state.theme;
+  themeSelect.title = `colours: ${state.theme === 'place' ? 'they follow the land of the place you are at' : 'the same at every place'}`;
+  landSelect.value = land;
+  landSelect.title = `land: what the map of this place looks like · ${land}: ${LAND_HELP[land]}`;
+  if (document.documentElement.dataset.theme !== colours) {
+    document.documentElement.dataset.theme = colours;
+    travelMap.restyle();
+    world.restyle();
+    roll.restyle();
+  }
+  travelMap.refresh();
+}
+themeSelect.addEventListener('change', () => {
+  state.theme = themeOf(themeSelect.value);
+  showLand();
+  persist();
+  themeSelect.blur();
+});
+landSelect.addEventListener('change', () => {
+  seq.song.land = landOf(landSelect.value);
+  showLand();
+  persist();
+  landSelect.blur();
+});
 
 const octave = $('#octave');
 function bringIntoView(): void {
@@ -530,7 +591,7 @@ const loopList = new LoopList($('#loop-list'), {
 
 const barsSeg = $('#bars');
 const barButtons = BAR_CHOICES.map((n) => {
-  const b = button(String(n), 'btn', `the current loop lasts ${n} bar${n > 1 ? 's' : ''} of sixteen steps`);
+  const b = button(String(n), 'btn', `the current loop lasts ${n} bar${n > 1 ? 's' : ''} of sixteen steps${n > 8 ? ' · the roll shows 8 at a time: scroll over it for the rest' : ''}`);
   b.dataset.bars = String(n);
   b.addEventListener('click', () => {
     if (seq.loop.bars === n) return;
@@ -592,9 +653,11 @@ function undo(): void {
   if (!seq.undo()) return;
   roll.set(seq.loop, state.low);
   showLoops();
+  showMapTools();
+  listenNow();
   persist();
 }
-$('#undo').addEventListener('click', undo);
+for (const id of ['#undo', '#path-undo']) $(id).addEventListener('click', undo);
 deleteBtn.addEventListener('click', () => roll.deleteSelected());
 
 const toolSeg = $('#tool');
@@ -620,7 +683,7 @@ mapToolSeg.addEventListener('click', (e) => {
 const roamBtn = $<HTMLButtonElement>('#roam');
 const routeClear = $<HTMLButtonElement>('#route-clear');
 const routeButtons = ROUTE_CHOICES.map((n) => {
-  const b = button(String(n), 'btn', `one round of the route takes ${n} bars`);
+  const b = button(String(n), 'btn', `one round of the path takes ${n} bars`);
   b.addEventListener('click', () => {
     seq.song.routeBars = n;
     showMapTools();
@@ -645,16 +708,54 @@ function setRoam(on: boolean): void {
 }
 roamBtn.addEventListener('click', () => setRoam(!seq.song.roam));
 routeClear.addEventListener('click', () => {
+  seq.remember();
   seq.song.you = { ...you() };
   seq.song.route = [];
   showMapTools();
   persist();
 });
 
+let rendering = false;
 const placeName = $('#place-name');
-const travelBtn = $<HTMLButtonElement>('#travel');
+const tripClear = $<HTMLButtonElement>('#trip-clear');
+tripClear.addEventListener('click', () => {
+  atlas.clearTrip();
+  showPlace();
+  persist();
+});
+const travelBtns = [$<HTMLButtonElement>('#travel'), $<HTMLButtonElement>('#world-travel')];
+const blendButtons = BLEND_CHOICES.map((n) => {
+  const b = button(String(n), 'btn', n ? `the place you leave plays on and fades into the next one over ${n} bar${n > 1 ? 's' : ''}` : 'the next place starts at once, and only the echo of the last one rings out');
+  b.dataset.blend = String(n);
+  b.addEventListener('click', () => {
+    state.blend = n;
+    showBlend();
+    persist();
+  });
+  $('#blend').append(b);
+  return { b, n };
+});
+const fadeButtons = FADE_CHOICES.map(({ share, name, help }) => {
+  const b = button(name, 'btn', `${name} · ${help}`);
+  b.dataset.fade = name;
+  b.addEventListener('click', () => {
+    state.fade = share;
+    showBlend();
+    persist();
+  });
+  $('#fade').append(b);
+  return { b, share };
+});
+function showBlend(): void {
+  for (const { b, share } of fadeButtons) {
+    b.classList.toggle('active', share === state.fade);
+    b.disabled = state.blend === 0;
+  }
+  for (const { b, n } of blendButtons) b.classList.toggle('active', n === state.blend);
+}
+showBlend();
 const renameBtn = $<HTMLButtonElement>('#place-rename');
-const placeList = new PlaceList($('#place-list'), $('#trip-list'), {
+const placeList = new PlaceList($('#place-list'), $('#trip-list'), $('#trip-length'), {
   go: (p) => go(p),
   add: (p) => {
     atlas.addStop(p.id);
@@ -666,8 +767,9 @@ const placeList = new PlaceList($('#place-list'), $('#trip-list'), {
     showPlace();
     persist();
   },
-  bars: (i) => {
-    atlas.longer(i);
+  bars: (i, by) => stay(i, by),
+  move: (from, to) => {
+    atlas.moveStop(from, to);
     showPlace();
     persist();
   },
@@ -685,10 +787,16 @@ function showPlace(): void {
   placeName.classList.toggle('edited', edited);
   placeName.title = `you are at ${atlas.name}${atlas.mine ? ' · changes are kept as you make them' : edited ? ' · changed: it is kept under a new name when you leave' : ''}`;
   renameBtn.disabled = !atlas.mine;
-  travelBtn.classList.toggle('active', atlas.travelling);
-  travelBtn.disabled = !state.trip.length;
-  travelBtn.title = atlas.travelling ? 'end the trip and stay here' : 'set out on the trip: play each place for its bars, then travel on, round and round';
-  placeList.update({ places: atlas.all(), current: state.placeId, heading: atlas.heading?.id ?? null, trip: state.trip, at: atlas.stop });
+  for (const travelBtn of travelBtns) {
+    travelBtn.classList.toggle('active', atlas.travelling);
+    travelBtn.disabled = !state.trip.length;
+    travelBtn.title = atlas.travelling ? 'end the trip and stay here' : 'set out on the trip: play each place for its bars, then travel on, round and round';
+  }
+  tripClear.disabled = !state.trip.length;
+  $<HTMLButtonElement>('#trip-export').disabled = rendering || !state.trip.length;
+  const view = { places: atlas.all(), current: state.placeId, heading: atlas.heading?.id ?? null, trip: state.trip, at: atlas.stop };
+  placeList.update(view);
+  world.update(view);
 }
 
 function go(place: Place): void {
@@ -697,12 +805,14 @@ function go(place: Place): void {
   showPlace();
 }
 
-function arrived(time: number): void {
+function arrived(time: number, until: number): Trail {
   walkKeys.clear();
   darken();
-  engine.leave(time);
+  const trail = engine.leave(time, until, state.fade);
   showSong();
+  if (until > time) engine.enter(time, until, state.fade);
   persist();
+  return trail;
 }
 
 function showSong(): void {
@@ -714,6 +824,7 @@ function showSong(): void {
   showTransport();
   showLoops();
   showMapTools();
+  showLand();
   showPlace();
 }
 
@@ -724,11 +835,13 @@ function setOut(from?: number): void {
   showPlace();
 }
 
-travelBtn.addEventListener('click', () => {
-  if (atlas.travelling) atlas.end();
-  else setOut();
-  showPlace();
-});
+for (const travelBtn of travelBtns) {
+  travelBtn.addEventListener('click', () => {
+    if (atlas.travelling) atlas.end();
+    else setOut();
+    showPlace();
+  });
+}
 const beside = (by: number): void => {
   const place = atlas.beside(by);
   if (place) go(place);
@@ -773,6 +886,7 @@ renameBtn.addEventListener('click', () => {
   if (mine) askName(mine.name, (n) => atlas.rename(mine, n));
 });
 
+const plain = (s: string): string => slug(s.normalize('NFD').replace(/[^\x20-\x7e]/g, ''));
 const slug = (s: string): string => s.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'roam';
 
 $('#place-export').addEventListener('click', () => {
@@ -797,6 +911,16 @@ placeFile.addEventListener('change', () => {
 
 const wavBtn = $<HTMLButtonElement>('#wav');
 const stemsBtn = $<HTMLButtonElement>('#stems');
+async function atOnce<T, R>(jobs: readonly T[], work: (job: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  const queue = [...jobs.entries()];
+  const worker = async (): Promise<void> => {
+    for (let next = queue.shift(); next; next = queue.shift()) out[next[0]] = await work(next[1], next[0]);
+  };
+  await Promise.all(Array.from({ length: Math.min(3, Math.ceil(navigator.hardwareConcurrency / 4)) }, worker));
+  return out;
+}
+
 async function render(from: HTMLButtonElement, stems: boolean): Promise<void> {
   const song = structuredClone(seq.song);
   const base = `${slug(atlas.name)}-${song.bpm}bpm`;
@@ -805,26 +929,67 @@ async function render(from: HTMLButtonElement, stems: boolean): Promise<void> {
   const label = from.textContent;
   const jobs = stems ? audibleLoops(song) : [null];
   const done = jobs.map(() => 0);
-  const queue = [...jobs.entries()];
-  const work = async (): Promise<void> => {
-    for (let job = queue.shift(); job; job = queue.shift()) {
-      const [k, i] = job;
-      const blob = await bounce(song, i, (d) => {
-        done[k] = d;
-        from.textContent = `${label} ${Math.round((done.reduce((a, b) => a + b, 0) / jobs.length) * 100)}%`;
-      });
-      done[k] = 1;
-      if (blob) download(blob, i === null ? `${base}.wav` : `${base}-${i + 1}-${slug(song.loops[i]?.sound.name ?? '')}.wav`);
-    }
+  const work = async (i: number | null, k: number): Promise<void> => {
+    const blob = await bounce(song, i, (d) => {
+      done[k] = d;
+      from.textContent = `${label} ${Math.round((done.reduce((a, b) => a + b, 0) / jobs.length) * 100)}%`;
+    });
+    done[k] = 1;
+    if (blob) download(blob, i === null ? `${base}.wav` : `${base}-${i + 1}-${slug(song.loops[i]?.sound.name ?? '')}.wav`);
   };
   try {
-    await Promise.all(Array.from({ length: Math.min(3, Math.ceil(navigator.hardwareConcurrency / 4)) }, work));
+    await atOnce(jobs, work);
   } finally {
     from.textContent = label;
     wavBtn.disabled = stemsBtn.disabled = false;
     from.classList.remove('active');
   }
 }
+const tripExport = $<HTMLButtonElement>('#trip-export');
+async function renderTrip(): Promise<void> {
+  const ids = [...new Set(state.trip.map((s) => s.id))];
+  const songs = ids.flatMap((id) => {
+    const place = atlas.find(id);
+    if (!place) return [];
+    const song = id === state.placeId ? structuredClone(seq.song) : songOf(place);
+    return roundBars(song) ? [{ id, name: place.name, song }] : [];
+  });
+  if (!songs.length) return;
+  const files = songs.map(({ id, name, song }, i) => ({ id, name, song, file: `${String(i + 1).padStart(2, '0')}-${plain(name)}-${song.bpm}bpm.wav` }));
+  const seconds = (bars: number, bpm: number): number => Number(((bars * 240) / bpm).toFixed(3));
+  const stops = state.trip.flatMap((stop) => {
+    const f = files.find((x) => x.id === stop.id);
+    if (!f) return [];
+    const { bpm, land } = f.song;
+    return [{ file: f.file, place: f.name, land, bpm, stayBars: stop.bars, staySeconds: seconds(stop.bars, bpm), loopBars: roundBars(f.song), loopSeconds: seconds(roundBars(f.song), bpm) }];
+  });
+  const plan = { roam: 1, blendBars: state.blend, fadeShare: state.fade, stops };
+  const label = tripExport.textContent;
+  rendering = true;
+  tripExport.disabled = wavBtn.disabled = stemsBtn.disabled = true;
+  tripExport.classList.add('active');
+  try {
+    const done = files.map(() => 0);
+    const made = await atOnce(files, async ({ song, file }, i): Promise<Entry[]> => {
+      const data = await bounce(song, null, (d) => {
+        done[i] = d;
+        tripExport.textContent = `${label} ${Math.round((done.reduce((a, b) => a + b, 0) / files.length) * 100)}%`;
+      });
+      done[i] = 1;
+      return data ? [{ name: file, data }] : [];
+    });
+    const entries = made.flat();
+    entries.push({ name: 'trip.json', data: new Blob([JSON.stringify(plan, null, 2)]) });
+    download(await zip(entries), 'roam-trip.zip');
+  } finally {
+    rendering = false;
+    tripExport.textContent = label;
+    tripExport.classList.remove('active');
+    wavBtn.disabled = stemsBtn.disabled = false;
+    showPlace();
+  }
+}
+tripExport.addEventListener('click', () => void renderTrip());
 wavBtn.addEventListener('click', () => void render(wavBtn, false));
 stemsBtn.addEventListener('click', () => void render(stemsBtn, true));
 
@@ -872,13 +1037,16 @@ function showView(v: View): void {
   $('#contour').hidden = v !== 'map';
   $('#tools').hidden = v !== 'roll';
   $('#map-tools').hidden = v !== 'map';
+  $('#world').hidden = v !== 'world';
+  $('#world-tools').hidden = v !== 'world';
   walkKeys.clear();
   travelMap.setAnimated(v === 'map');
+  world.setAnimated(v === 'world');
   persist();
 }
 views.addEventListener('click', (e) => {
   const v = (e.target as HTMLElement).closest<HTMLElement>('[data-view]')?.dataset.view;
-  if (v === 'roll' || v === 'map') showView(v);
+  if (v === 'roll' || v === 'map' || v === 'world') showView(v);
 });
 
 const PACE = 0.3;
@@ -944,6 +1112,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   const onMap = state.view === 'map';
+  const onRoll = state.view === 'roll';
   if (onMap && WALKS[e.code]) {
     e.preventDefault();
     if (walkKeys.has(e.code)) return;
@@ -952,7 +1121,7 @@ window.addEventListener('keydown', (e) => {
     if (!seq.song.roam) setRoam(true);
     return;
   }
-  const selected = !onMap && roll.selection.size > 0;
+  const selected = onRoll && roll.selection.size > 0;
   const arrows: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
   const arrow = arrows[e.code];
   if (arrow && selected) {
@@ -966,14 +1135,15 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Space') toggle();
   else if (e.code === 'KeyR') toggleRec();
   else if (e.code === 'KeyM') showView(onMap ? 'roll' : 'map');
+  else if (e.code === 'KeyI') showView(state.view === 'world' ? 'roll' : 'world');
   else if (e.code === 'KeyN') setRoam(!seq.song.roam);
   else if (e.code === 'Comma') beside(-1);
   else if (e.code === 'Period') beside(1);
   else if (e.code === 'KeyB' && onMap) setMapTool('walk');
   else if (e.code === 'KeyV' && onMap) setMapTool('route');
-  else if (e.code === 'KeyB') setTool('draw');
-  else if (e.code === 'KeyV') setTool('lasso');
-  else if (e.code === 'KeyC' && !onMap) setTool('erase');
+  else if (e.code === 'KeyB' && onRoll) setTool('draw');
+  else if (e.code === 'KeyV' && onRoll) setTool('lasso');
+  else if (e.code === 'KeyC' && onRoll) setTool('erase');
   else if (e.code === 'KeyZ') shift(-1);
   else if (e.code === 'KeyX') shift(1);
   else if ((e.code === 'Backspace' || e.code === 'Delete') && selected) roll.deleteSelected();
@@ -1051,6 +1221,7 @@ showRange();
 showTransport();
 showLoops();
 showMapTools();
+showLand();
 showPlace();
 setTool('draw');
 setMapTool('walk');

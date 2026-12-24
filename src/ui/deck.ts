@@ -1,7 +1,7 @@
 import { clamp, FILTERS, PARAMS, WAVES, type FilterType, type ParamSpec, type Patch, type Wave } from '../audio/patch.ts';
 import { Knob } from './knob.ts';
 
-const WAVE_NAMES: Record<Wave, string> = { sine: 'sine', triangle: 'tri', sawtooth: 'saw', square: 'sqr' };
+const WAVE_NAMES: Record<Wave, string> = { sine: 'sine', triangle: 'tri', sawtooth: 'saw', square: 'sqr', reed: 'reed', string: 'string', choir: 'choir', glass: 'glass', organ: 'organ', pulse: 'pulse' };
 const FILTER_NAMES: Record<FilterType, string> = { lowpass: 'low', bandpass: 'band', highpass: 'high' };
 const GROUPS = ['osc', 'amp', 'filter', 'mod', 'fx'];
 
@@ -42,8 +42,8 @@ interface Choice<K extends 'oscA' | 'oscB' | 'filterType'> {
 }
 
 const CHOICES: Choice<'oscA' | 'oscB' | 'filterType'>[] = [
-  { key: 'oscA', label: 'a wave', help: 'wave of oscillator a: sine, triangle, saw or square', group: 'osc', options: WAVES, names: WAVE_NAMES },
-  { key: 'oscB', label: 'b wave', help: 'wave of oscillator b: sine, triangle, saw or square', group: 'osc', options: WAVES, names: WAVE_NAMES },
+  { key: 'oscA', label: 'a wave', help: 'wave of oscillator a: sine, triangle, saw, square, reed, string, choir, glass, organ or pulse', group: 'osc', options: WAVES, names: WAVE_NAMES },
+  { key: 'oscB', label: 'b wave', help: 'wave of oscillator b: sine, triangle, saw, square, reed, string, choir, glass, organ or pulse', group: 'osc', options: WAVES, names: WAVE_NAMES },
   { key: 'filterType', label: 'type', help: 'filter shape: low pass keeps the lows, band pass the middle, high pass the highs', group: 'filter', options: FILTERS, names: FILTER_NAMES },
 ] as Choice<'oscA' | 'oscB' | 'filterType'>[];
 

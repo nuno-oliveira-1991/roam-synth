@@ -1,4 +1,6 @@
-export type Wave = 'sine' | 'triangle' | 'sawtooth' | 'square';
+import type { Land } from '../lands.ts';
+
+export type Wave = 'sine' | 'triangle' | 'sawtooth' | 'square' | 'reed' | 'string' | 'choir' | 'glass' | 'organ' | 'pulse';
 
 export type FilterType = 'lowpass' | 'bandpass' | 'highpass';
 
@@ -13,6 +15,7 @@ export interface Patch {
   tuneB: number;
   body: number;
   detune: number;
+  wide: number;
   sub: number;
   noise: number;
   fm: number;
@@ -61,6 +64,7 @@ export interface Preset {
   id: string;
   name: string;
   category: Category;
+  land?: Land;
   patch: Patch;
   macros: Macros;
 }
@@ -83,6 +87,7 @@ export const PARAMS: ParamSpec[] = [
   { key: 'tuneB', label: 'b tune', group: 'osc', min: -12, max: 12, step: 0.05, unit: 'st', help: 'tuning of oscillator b in semitones: a fifth at 7, bells and gongs in between with fm' },
   { key: 'body', label: 'body', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'level of the oscillators: at 0 only the noise is left, for wind, water and shakers' },
   { key: 'detune', label: 'detune', group: 'osc', min: 0, max: 50, step: 0.5, unit: 'ct', help: 'spread between a and b, in cents' },
+  { key: 'wide', label: 'wide', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'doubles a, one to the left and one to the right, detune apart: at 0 there is only one' },
   { key: 'sub', label: 'sub', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'sine an octave below' },
   { key: 'noise', label: 'noise', group: 'osc', min: 0, max: 1, step: 0.01, unit: '', help: 'breath of noise in each voice' },
   { key: 'drift', label: 'drift', group: 'osc', min: 0, max: 20, step: 0.5, unit: 'ct', help: 'random tuning of each voice, like an old oscillator' },
@@ -109,7 +114,7 @@ export const PARAMS: ParamSpec[] = [
   { key: 'feedback', label: 'repeats', group: 'fx', min: 0, max: 0.85, step: 0.01, unit: '', help: 'how long the echoes go on' },
 ];
 
-export const WAVES: Wave[] = ['sine', 'triangle', 'sawtooth', 'square'];
+export const WAVES: Wave[] = ['sine', 'triangle', 'sawtooth', 'square', 'reed', 'string', 'choir', 'glass', 'organ', 'pulse'];
 
 export const FILTERS: FilterType[] = ['lowpass', 'bandpass', 'highpass'];
 
@@ -122,6 +127,7 @@ export const BASE: Patch = {
   tuneB: 0,
   body: 1,
   detune: 8,
+  wide: 0,
   sub: 0.2,
   noise: 0.02,
   fm: 0,

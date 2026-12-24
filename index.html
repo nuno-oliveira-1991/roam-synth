@@ -19,6 +19,7 @@
         <div class="seg" id="views">
           <button type="button" class="btn" data-view="roll" title="the current loop's notes, to draw and edit · m">roll</button>
           <button type="button" class="btn" data-view="map" title="the loops on a map: walk among them and hear what is near · m">map</button>
+          <button type="button" class="btn" data-view="world" title="the world: every place on one map, to draw a trip through them · i">world</button>
         </div>
         <span class="grow"></span>
         <div class="nav">
@@ -28,6 +29,9 @@
         </div>
         <span class="grow"></span>
         <span id="midi" class="dim">midi</span>
+        <span class="sep"></span>
+        <label class="field" title="the colours of the screen">colours <select id="theme"></select></label>
+        <span class="sep"></span>
         <button id="tape" type="button" class="btn" title="record everything you hear to a wav file · click again to stop and keep it">tape</button>
         <label class="field" title="output level">vol <input id="volume" type="range" min="0" max="100" title="output level" /></label>
         <span id="unsaved" title="your last changes are only in this tab: the browser could not keep them, its storage is full or turned off · export keeps the place as a file, deleting places or sounds makes room" hidden>not saved</span>
@@ -53,7 +57,8 @@
             <ul id="place-list"></ul>
             <div id="trip">
               <div class="side-head">
-                <span class="dim" title="a trip: places to pass through in order, each for some bars · + on a place adds it">trip</span>
+                <span class="dim" title="a trip: places to pass through in order, each for some bars · + on a place adds it, or draw it in the world · i">trip</span>
+                <span id="trip-length" title="how long one round of the trip takes"></span>
                 <span class="grow"></span>
                 <button id="travel" type="button" class="btn">travel</button>
               </div>
@@ -76,7 +81,7 @@
             </div>
           </section>
           <section id="browser" aria-label="presets" hidden>
-            <input id="search" type="search" placeholder="search" autocomplete="off" title="find presets by name or kind" />
+            <input id="search" type="search" placeholder="search" autocomplete="off" title="find presets by name, kind or land: desert, jungle, ancient, space, water" />
             <div id="chips" role="toolbar" aria-label="filter presets"></div>
             <ul id="presets"></ul>
             <div class="browser-foot">
@@ -92,6 +97,7 @@
           <div id="view">
             <canvas id="roll" aria-label="loop" data-tool="draw"></canvas>
             <canvas id="contour" aria-label="map" data-tool="walk"></canvas>
+            <canvas id="world" aria-label="world"></canvas>
           </div>
 
           <div id="tools" class="tools">
@@ -104,7 +110,7 @@
             <span class="sep"></span>
             <div class="seg" id="bars"></div>
             <button id="dup" type="button" class="btn" title="copy the current loop, notes and sound, into the next empty loop, go there and play the copy in its place">dup</button>
-            <button id="undo" type="button" class="btn" title="take back the last change to the notes · ⌘z">undo</button>
+            <button id="undo" type="button" class="btn" title="take back the last change to the notes or the path · ⌘z">undo</button>
             <span class="grow"></span>
             <span id="where" class="dim"></span>
           </div>
@@ -114,10 +120,25 @@
             <span class="sep"></span>
             <div class="seg" id="map-tool">
               <button type="button" class="btn" data-tool="walk" title="walk · drag on the map to go there, or use the arrow keys · drag a loop to move it, click it to edit it, shift-click to turn it on or off · b">walk</button>
-              <button type="button" class="btn" data-tool="route" title="route · draw a way round the map; while the loops play you walk it, and back to its start · v">route</button>
+              <button type="button" class="btn" data-tool="route" title="draw path · drag on the map to draw the way you walk while the loops play, round and round · drag the path itself to pull it into shape · v">draw path</button>
             </div>
             <div class="seg" id="route-bars"></div>
-            <button id="route-clear" type="button" class="btn" title="forget the route and stay where you are">clear</button>
+            <button id="route-clear" type="button" class="btn" title="remove the path and stay where you are">clear path</button>
+            <button id="path-undo" type="button" class="btn" title="take back the last change to the path or the notes · ⌘z">undo</button>
+            <span class="grow"></span>
+            <label class="field" title="what the map of this place looks like">land <select id="land"></select></label>
+          </div>
+
+          <div id="world-tools" class="tools" hidden>
+            <button id="world-travel" type="button" class="btn">travel</button>
+            <span class="sep"></span>
+            <span class="dim" title="how many bars the place you leave and the next one play together">blend</span>
+            <div class="seg" id="blend"></div>
+            <span class="dim" title="how much of the blend the fading takes, from a cut to all of it">fade</span>
+            <div class="seg" id="fade"></div>
+            <span class="sep"></span>
+            <button id="trip-clear" type="button" class="btn" title="empty the trip, to draw a new one">clear trip</button>
+            <button id="trip-export" type="button" class="btn" title="make a zip with a wav of each place on the trip, each a whole round that loops without a seam, and trip.json with the order, times and blend · for a game">export trip</button>
           </div>
 
           <div id="controls">

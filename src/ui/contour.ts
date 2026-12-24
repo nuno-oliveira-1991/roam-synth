@@ -1,10 +1,13 @@
 import type { Macros } from '../audio/patch.ts';
+import { inkOf, mix, type Ink } from './ink.ts';
 import { noise3 } from './noise.ts';
+import { plant, reliefOf, shown, stamp, type Ground, type Planted } from './terrain.ts';
 
 export interface Scene {
   macros: Macros;
   level: number;
   hills: Hill[];
+  land: Ground;
 }
 
 export interface Hill {
@@ -58,13 +61,18 @@ export class Contour {
   private last = 0;
   private frame = 0;
   private animated = true;
-  private ink = '#fff';
+  private ink: Ink;
+  private land: Ground = 'plain';
+  private relief: Float32Array = new Float32Array(0);
+  private planted: Planted[] = [];
+  private steps: string[] = [];
 
   constructor(canvas: HTMLCanvasElement, read: () => Scene, over: (g: CanvasRenderingContext2D, width: number, height: number) => void) {
     this.canvas = canvas;
     const g = canvas.getContext('2d');
     if (!g) throw new Error('no 2d canvas');
     this.g = g;
+    this.ink = inkOf(canvas);
     this.read = read;
     this.over = over;
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -81,6 +89,12 @@ export class Contour {
     else this.draw();
   }
 
+  restyle(): void {
+    this.ink = inkOf(this.canvas);
+    this.steps = [];
+    this.refresh();
+  }
+
   refresh(): void {
     if (!this.animated && this.canvas.offsetParent) this.draw();
   }
@@ -94,7 +108,7 @@ export class Contour {
     this.cols = Math.max(2, Math.ceil(width / CELL) + 1);
     this.rows = Math.max(2, Math.ceil(height / CELL) + 1);
     this.field = new Float32Array(this.cols * this.rows);
-    this.ink = getComputedStyle(canvas).color || this.ink;
+    this.settle(this.land);
     canvas.width = Math.max(1, Math.round(width * dpr));
     canvas.height = Math.max(1, Math.round(height * dpr));
     const scale = canvas.width / Math.max(1, width);
@@ -102,6 +116,12 @@ export class Contour {
     g.lineCap = 'round';
     g.lineJoin = 'round';
     this.draw();
+  }
+
+  private settle(land: Ground): void {
+    this.land = land;
+    this.relief = reliefOf(land, this.cols, this.rows, (this.cols - 1) / (this.rows - 1));
+    this.planted = plant(land, this.width, this.height);
   }
 
   private loop(t: number): void {
@@ -119,10 +139,11 @@ export class Contour {
   }
 
   private paint(): void {
-    const { g, lines, width, height } = this;
+    const { g, lines, width, height, ink } = this;
+    if (this.steps.length !== lines.length) this.steps = lines.map((_, k) => mix(ink.low, ink.high, k / (lines.length - 1)));
     g.clearRect(0, 0, width + CELL, height + CELL);
-    g.strokeStyle = this.ink;
     lines.forEach(({ points, used }, k) => {
+      g.strokeStyle = this.steps[k] ?? ink.high;
       g.globalAlpha = 0.28 + 0.6 * (k / lines.length);
       g.lineWidth = k === lines.length - 1 ? 1.4 : 1;
       g.beginPath();
@@ -132,12 +153,21 @@ export class Contour {
       }
       g.stroke();
     });
+    g.strokeStyle = ink.high;
+    g.lineWidth = 1;
+    for (const p of this.planted) {
+      const seen = shown(p.mark, this.field[Math.round(p.y / CELL) * this.cols + Math.round(p.x / CELL)] ?? 0);
+      if (!seen) continue;
+      g.globalAlpha = seen * 0.6;
+      stamp(g, p);
+    }
     g.globalAlpha = 1;
     this.over(g, width, height);
   }
 
   private shape(seconds: number): void {
     const scene = this.read();
+    if (scene.land !== this.land) this.settle(scene.land);
     const { tone, motion } = scene.macros;
     this.time += seconds * (0.04 + motion * 0.22 + scene.level * 0.6);
     const count = 7 + Math.round(tone * 7);
@@ -147,7 +177,7 @@ export class Contour {
   }
 
   private raise({ macros, level, hills }: Scene): void {
-    const { cols, rows, field, time } = this;
+    const { cols, rows, field, time, relief } = this;
     const aspect = (cols - 1) / (rows - 1);
     const amp = 0.1 + macros.motion * 0.12 + level * 0.6;
     const freq = 0.9 + macros.color * 1.3;
@@ -169,7 +199,7 @@ export class Contour {
           a *= 0.5;
           q *= 2.03;
         }
-        row[i] = f;
+        row[i] = f + relief[j * cols + i];
       }
       for (const { across, down } of bells) {
         const height = down[j];

@@ -22,6 +22,30 @@ export default async function levels({ page, step }) {
   });
   for (const [name, peak] of Object.entries(peaks)) assert.ok(peak > 0.02 && peak < 0.99, `${name} peaks at ${peak}`);
 
+  step('a wide sound is doubled left and right, as loud as a narrow one, and every wave is as loud as the others');
+  const sides = await page.evaluate(async () => {
+    const { Engine } = await import('/src/audio/engine.ts');
+    const { BASE, WAVES } = await import('/src/audio/patch.ts');
+    const RATE = 44100;
+    const render = async (changes) => {
+      const ctx = new OfflineAudioContext(2, RATE, RATE);
+      const engine = new Engine(ctx);
+      const patch = { ...BASE, noise: 0, drift: 0, sub: 0, mix: 0, detune: 30, sustain: 1, cutoff: 12000, gain: 0.3, ...changes };
+      engine.load(patch, { tone: 0.5, space: 0, motion: 0, color: 0.5 });
+      engine.playAt(57, 0.8, 0.05, 0.95, patch, 0);
+      const audio = await ctx.startRendering();
+      const [l, r] = [audio.getChannelData(0), audio.getChannelData(1)];
+      const loud = (f) => Math.sqrt(l.reduce((sum, v, i) => sum + f(v, r[i]) ** 2, 0) / l.length);
+      return { apart: loud((a, b) => a - b), level: loud((a, b) => Math.hypot(a, b)) };
+    };
+    const waves = {};
+    for (const oscA of WAVES) waves[oscA] = (await render({ oscA })).level;
+    return { narrow: await render({ wide: 0 }), wide: await render({ wide: 1 }), waves };
+  });
+  assert.ok(sides.wide.apart > sides.narrow.apart * 2 && sides.wide.level < sides.narrow.level * 1.5 && sides.wide.level > sides.narrow.level * 0.66, JSON.stringify(sides));
+  const waves = Object.values(sides.waves);
+  assert.ok(Math.max(...waves) < Math.min(...waves) * 2.6, JSON.stringify(sides.waves));
+
   step('a note fades the same where the browser cannot hold a level by itself, also when it is let go as it rises');
   const fades = await page.evaluate(async () => {
     const { Engine } = await import('/src/audio/engine.ts');

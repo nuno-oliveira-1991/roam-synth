@@ -11,6 +11,7 @@ function print(song: Song): string {
     song.scale,
     song.route,
     song.routeBars,
+    song.land,
     song.loops.map((l) => [l.bars, l.notes.map((n) => [n.step, n.note, n.length, n.velocity]).sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0)), l.sound.patch, l.sound.macros, l.level, l.pan, l.chance, l.wander, l.spot]),
   ]);
 }
@@ -222,14 +223,35 @@ export class Atlas {
     this.state.trip = [...this.state.trip, { id, bars: 8 }];
   }
 
+  clearTrip(): void {
+    this.take(() => true);
+  }
+
   dropStop(i: number): void {
     const gone = this.state.trip[i];
     this.take((s) => s === gone);
   }
 
-  longer(i: number): void {
+  insertStop(id: string, after: number): void {
+    const { trip } = this.state;
+    const from = trip.findIndex((s) => s.id === id);
+    if (from >= 0) this.moveStop(from, from <= after ? after : after + 1);
+    else this.order([...trip.slice(0, after + 1), { id, bars: 8 }, ...trip.slice(after + 1)]);
+  }
+
+  moveStop(from: number, to: number): void {
+    const { trip } = this.state;
+    const stop = trip[from];
+    if (!stop) return;
+    const rest = trip.filter((s) => s !== stop);
+    this.order([...rest.slice(0, to), stop, ...rest.slice(to)]);
+  }
+
+  stay(i: number, by: number): void {
     const stop = this.state.trip[i];
-    if (stop) stop.bars = STOP_CHOICES.find((b) => b > stop.bars) ?? STOP_CHOICES[0];
+    if (!stop) return;
+    const at = STOP_CHOICES.findIndex((b) => b === stop.bars);
+    stop.bars = STOP_CHOICES[(at + by + STOP_CHOICES.length) % STOP_CHOICES.length] ?? stop.bars;
   }
 
   private get here(): Place {
@@ -244,6 +266,13 @@ export class Atlas {
     const place = this.add(name, song, this.state.visit);
     this.state.visit = fresh();
     return place;
+  }
+
+  private order(trip: Stop[]): void {
+    const goal = this.leaving || this.bound ? this.ahead : undefined;
+    this.state.trip = trip;
+    if (goal) this.next = trip.indexOf(goal);
+    else if (this.at && trip.includes(this.at)) this.next = trip.indexOf(this.at) + 1;
   }
 
   private relay(trip: Stop[]): void {

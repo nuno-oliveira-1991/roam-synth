@@ -181,4 +181,36 @@ export default async function trips({ page, step }) {
     };
   });
   assert.deepEqual(sounds, { at: 'd', here: false, there: 'my crickets', saved: true });
+
+  step('stops are dragged into another order in the list, the trip goes on from where it is, and it says how long it takes');
+  await stopped();
+  await page.keyboard.press('Escape');
+  await run(() => {
+    const { atlas, state } = window.roam;
+    atlas.end();
+    state.trip = ['desert:mirage', 'jungle:canopy', 'space:low orbit', 'water:tide cave'].map((id) => ({ id, bars: 32 }));
+  });
+  await page.click('[data-side="places"]');
+  await page.click('.place[data-id="jungle:canopy"] .preset-pick');
+  const order = async () => (await run(() => window.roam.state.trip.map((s) => s.id.split(':')[1]))).join();
+  const drag = async (from, to, below) => {
+    const [a, b] = [await page.locator('.stop').nth(from).boundingBox(), await page.locator('.stop').nth(to).boundingBox()];
+    await page.mouse.move(a.x + 60, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 60, b.y + b.height * (below ? 0.8 : 0.2), { steps: 5 });
+    await page.mouse.up();
+  };
+  await page.click('#travel');
+  assert.equal(await run(() => window.roam.atlas.stop), 1);
+  await drag(3, 0, false);
+  assert.equal(await order(), 'tide cave,mirage,canopy,low orbit');
+  assert.deepEqual(await run(() => [window.roam.atlas.stop, window.roam.atlas.heading]), [2, null]);
+  await drag(0, 3, true);
+  assert.equal(await order(), 'mirage,canopy,low orbit,tide cave');
+  await drag(2, 1, false);
+  assert.equal(await order(), 'mirage,low orbit,canopy,tide cave');
+  assert.equal(await run(() => window.roam.atlas.ahead.id), 'water:tide cave');
+  await stopped();
+  assert.match(await page.locator('.stop-bars').first().getAttribute('title'), /32 bars, 1:56 at 66 bpm/);
+  assert.match(await page.textContent('#trip-length'), /^\d+:\d\d$/);
 }

@@ -4,6 +4,15 @@ export function $<T extends HTMLElement = HTMLElement>(sel: string): T {
   return el;
 }
 
+export function timeOf(bars: number, bpm: number): string {
+  return clockOf((bars * 240) / bpm);
+}
+
+export function clockOf(seconds: number): string {
+  const s = Math.round(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 export function button(text: string, cls: string, title: string): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';

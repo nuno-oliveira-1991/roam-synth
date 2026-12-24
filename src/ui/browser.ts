@@ -96,7 +96,7 @@ export class Browser {
     return this.presets.filter((p) => {
       if (this.filter === 'starred' && !this.starred.has(p.id)) return false;
       if (this.filter !== 'all' && this.filter !== 'starred' && p.category !== this.filter) return false;
-      const text = `${p.name} ${p.category}`;
+      const text = `${p.name} ${p.category} ${p.land ?? ''}`;
       return words.every((w) => text.includes(w));
     });
   }
@@ -125,7 +125,7 @@ export class Browser {
       const name = pick.querySelector('.preset-name');
       if (kind) kind.textContent = KIND[p.category];
       if (name) name.textContent = p.name;
-      pick.title = `play ${p.name} on the current loop`;
+      pick.title = `play ${p.name} on the current loop${p.land ? ` · ${p.land}` : ''}`;
       pick.addEventListener('click', () => this.events.pick(p));
       const star = document.createElement('button');
       star.type = 'button';
