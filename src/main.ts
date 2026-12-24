@@ -7,7 +7,8 @@ import { MACRO_HELP, MACROS, sameSound, type Macros, type Patch, type Preset } f
 import { FACTORY } from './audio/presets.ts';
 import { Tape } from './audio/tape.ts';
 import { download } from './audio/wav.ts';
-import { LAND_HELP, landOf, LANDS, THEMES, themeOf } from './lands.ts';
+import { baseOf, cleanOwn, cleanOwns, countryOf, helpOf, idOf, landOf, LANDS, nameOf, ownFrom, unusedName, variablesOf, welcome, type Colours, type Country, type LandId, type Own } from './lands.ts';
+import { longHex } from './colour.ts';
 import { startMidi } from './midi.ts';
 import { zip, type Entry } from './zip.ts';
 import { soundOf, type Place } from './places.ts';
@@ -22,7 +23,9 @@ import { Knob } from './ui/knob.ts';
 import { LoopList } from './ui/loops.ts';
 import { TravelMap, type MapTool } from './ui/map.ts';
 import { PlaceList } from './ui/places.ts';
+import { inkOf } from './ui/ink.ts';
 import { Roll, type Tool } from './ui/roll.ts';
+import { ThemePanel } from './ui/themes.ts';
 import { WorldMap } from './ui/world.ts';
 import { hear, type Spot } from './walk.ts';
 
@@ -76,6 +79,7 @@ function meet(): void {
     showSong();
   }
   if (shelf() !== before) refreshBrowser();
+  showLand();
   showPlace();
   if (met.missed) persist();
 }
@@ -310,8 +314,14 @@ function readLevel(): number {
   return level;
 }
 
+const country = (id: LandId): Country => countryOf(id, state.themes);
+
 const travelMap = new TravelMap($<HTMLCanvasElement>('#contour'), {
   song: () => seq.song,
+  country: () => country(seq.song.land),
+  snap: () => state.snap,
+  before: () => seq.remember(),
+  picked: () => showPoint(),
   you,
   macros: () => sound().macros,
   level: readLevel,
@@ -331,8 +341,9 @@ const travelMap = new TravelMap($<HTMLCanvasElement>('#contour'), {
     listenNow();
     persist();
   },
-  route: (route) => {
+  route: (route, drawn) => {
     seq.remember();
+    if (drawn || !seq.song.route.length) seq.song.round = true;
     seq.song.route = route;
     const start = route[0];
     if (start && !seq.playing) seq.song.you = { ...start };
@@ -380,9 +391,9 @@ const roll = new Roll($<HTMLCanvasElement>('#roll'), {
     showLoops();
     persist();
   },
-  preview: (note) => {
+  preview: (note, velocity = 0.6) => {
     if (seq.playing) return;
-    engine.noteOn(note, 0.6);
+    engine.noteOn(note, velocity);
     setTimeout(() => engine.noteOff(note), 180);
   },
   selected: (count) => {
@@ -436,37 +447,150 @@ for (const select of [rootSelect, scaleSelect]) {
   });
 }
 
-const themeSelect = $<HTMLSelectElement>('#theme');
 const landSelect = $<HTMLSelectElement>('#land');
-themeSelect.append(...THEMES.map((t) => option(t.id, t.name)));
-landSelect.append(...LANDS.map((l) => option(l, l)));
+const worldSelect = $<HTMLSelectElement>('#world-theme');
+const everywhere = $<HTMLButtonElement>('#everywhere');
+const themeRename = $<HTMLButtonElement>('#theme-rename');
+const inWorld = (): boolean => state.view === 'world';
+const wearing = (): Country => country(inWorld() ? state.world : seq.song.land);
+const root = document.documentElement;
+let worn = '';
+
+function dress(as: Country): void {
+  root.dataset.theme = idOf(as);
+  root.removeAttribute('style');
+  if (typeof as !== 'string') for (const [name, value] of Object.entries(variablesOf(as.colours))) root.style.setProperty(name, value);
+}
+
+function coloursOf(of: Country): Colours {
+  if (typeof of !== 'string') return of.colours;
+  const now = country(landOf(root.dataset.theme));
+  dress(of);
+  const { bg, fg, low, high } = inkOf(root);
+  dress(now);
+  return { bg: longHex(bg), fg: longHex(fg), low: longHex(low), high: longHex(high) };
+}
+
+const themePanel = new ThemePanel({
+  pick: (id) => giveTheme(id),
+  make: () => {
+    const from = wearing();
+    const own = ownFrom(from, coloursOf(from), state.themes);
+    seq.history.keep('theme');
+    state.themes = [own, ...state.themes];
+    putTheme(own.id);
+    if (state.view === 'roll') showView('map');
+    afterTheme();
+  },
+  remove: (own) => {
+    seq.history.keep('theme');
+    state.themes = state.themes.filter((o) => o.id !== own.id);
+    afterTheme();
+  },
+  before: () => seq.history.keep('theme'),
+  edit: (change) => {
+    const now = wearing();
+    if (typeof now === 'string') return;
+    state.themes = state.themes.map((o) => (o.id === now.id ? { ...o, ...change, id: o.id } : o));
+    afterTheme();
+  },
+});
+
+seq.history.register('theme', {
+  take: () => JSON.stringify({ land: seq.song.land, world: state.world, themes: state.themes }),
+  put: (body) => {
+    const kept = JSON.parse(body) as Record<string, unknown>;
+    seq.song.land = landOf(kept.land);
+    state.world = landOf(kept.world);
+    state.themes = cleanOwns(kept.themes);
+  },
+});
+
+function putTheme(id: LandId): void {
+  if (inWorld()) state.world = id;
+  else seq.song.land = id;
+}
+
+function giveTheme(id: LandId): void {
+  seq.history.keep('theme');
+  putTheme(id);
+  afterTheme();
+}
+
+function afterTheme(): void {
+  showLand();
+  showPlace();
+  persist();
+}
+
 function showLand(): void {
-  const { land } = seq.song;
-  const colours = state.theme === 'place' ? land : state.theme;
-  themeSelect.value = state.theme;
-  themeSelect.title = `colours: ${state.theme === 'place' ? 'they follow the land of the place you are at' : 'the same at every place'}`;
-  landSelect.value = land;
-  landSelect.title = `land: what the map of this place looks like · ${land}: ${LAND_HELP[land]}`;
-  if (document.documentElement.dataset.theme !== colours) {
-    document.documentElement.dataset.theme = colours;
+  const [here, all] = [country(seq.song.land), country(state.world)];
+  const as = inWorld() || state.everywhere ? all : here;
+  const choices = [...state.themes, ...LANDS];
+  for (const [select, chosen, of] of [[landSelect, here, 'this place'], [worldSelect, all, 'the world']] as const) {
+    select.replaceChildren(...choices.map((c) => option(idOf(c), nameOf(c))));
+    select.value = idOf(chosen);
+    select.title = `the theme of ${of}: its shape, colours and items · ${nameOf(chosen)}: ${helpOf(chosen)}`;
+  }
+  everywhere.classList.toggle('active', state.everywhere);
+  themeRename.disabled = typeof wearing() === 'string';
+  const look = JSON.stringify([idOf(as), typeof as === 'string' ? '' : as.colours]);
+  if (look !== worn) {
+    worn = look;
+    dress(as);
     travelMap.restyle();
     world.restyle();
     roll.restyle();
   }
+  themePanel.update({ of: inWorld() ? 'the world' : atlas.name, country: wearing(), owns: state.themes }, look);
   travelMap.refresh();
 }
-themeSelect.addEventListener('change', () => {
-  state.theme = themeOf(themeSelect.value);
+for (const select of [landSelect, worldSelect]) {
+  select.addEventListener('change', () => {
+    giveTheme(landOf(select.value));
+    select.blur();
+  });
+}
+everywhere.addEventListener('click', () => {
+  state.everywhere = !state.everywhere;
   showLand();
   persist();
-  themeSelect.blur();
 });
-landSelect.addEventListener('change', () => {
-  seq.song.land = landOf(landSelect.value);
-  showLand();
-  persist();
-  landSelect.blur();
+
+const themeForm = $<HTMLFormElement>('#theme-form');
+const themeInput = $<HTMLInputElement>('#theme-input');
+let renaming: Own['id'] | null = null;
+function nameTheme(open: boolean): void {
+  themeForm.hidden = !open;
+  $('#theme-actions').hidden = open;
+}
+themeRename.addEventListener('click', () => {
+  const own = wearing();
+  if (typeof own === 'string') return;
+  renaming = own.id;
+  nameTheme(true);
+  themeInput.value = own.name;
+  themeInput.select();
 });
+themeForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = themeInput.value.trim().toLowerCase();
+  const id = renaming;
+  if (name && id) {
+    seq.history.keep('theme');
+    state.themes = state.themes.map((o) => (o.id === id ? { ...o, name: unusedName(name, state.themes, id) } : o));
+  }
+  nameTheme(false);
+  afterTheme();
+});
+themeInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') nameTheme(false);
+});
+themeInput.addEventListener('blur', () =>
+  setTimeout(() => {
+    if (document.activeElement !== themeInput) nameTheme(false);
+  }, 150),
+);
 
 const octave = $('#octave');
 function bringIntoView(): void {
@@ -649,15 +773,24 @@ $('#dup').addEventListener('click', () => {
   showLoops();
   persist();
 });
-function undo(): void {
-  if (!seq.undo()) return;
+function retrace(back: boolean): void {
+  if (!(back ? seq.history.undo() : seq.history.redo())) return;
   roll.set(seq.loop, state.low);
   showLoops();
   showMapTools();
   listenNow();
-  persist();
+  afterTheme();
 }
-for (const id of ['#undo', '#path-undo']) $(id).addEventListener('click', undo);
+const undoBtns = ['#undo', '#path-undo', '#theme-undo'].map((id) => $<HTMLButtonElement>(id));
+const redoBtns = ['#redo', '#path-redo', '#theme-redo'].map((id) => $<HTMLButtonElement>(id));
+for (const b of undoBtns) b.addEventListener('click', () => retrace(true));
+for (const b of redoBtns) b.addEventListener('click', () => retrace(false));
+function showHistory(): void {
+  for (const b of undoBtns) b.disabled = !seq.history.behind;
+  for (const b of redoBtns) b.disabled = !seq.history.ahead;
+}
+seq.history.changed = showHistory;
+showHistory();
 deleteBtn.addEventListener('click', () => roll.deleteSelected());
 
 const toolSeg = $('#tool');
@@ -667,7 +800,7 @@ function setTool(t: Tool): void {
 }
 toolSeg.addEventListener('click', (e) => {
   const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]')?.dataset.tool;
-  if (t === 'draw' || t === 'lasso' || t === 'erase') setTool(t);
+  if (t === 'draw' || t === 'lasso' || t === 'erase' || t === 'dynamics') setTool(t);
 });
 
 const mapToolSeg = $('#map-tool');
@@ -693,10 +826,35 @@ const routeButtons = ROUTE_CHOICES.map((n) => {
   return { b, n };
 });
 
+const snapBtn = $<HTMLButtonElement>('#snap');
+const roundBtn = $<HTMLButtonElement>('#round');
+const pointBtn = $<HTMLButtonElement>('#point-remove');
+function setSnap(on: boolean): void {
+  state.snap = on;
+  showMapTools();
+  persist();
+}
+snapBtn.addEventListener('click', () => setSnap(!state.snap));
+roundBtn.addEventListener('click', () => {
+  seq.remember();
+  seq.song.round = !seq.song.round;
+  listenNow();
+  showMapTools();
+  persist();
+});
+pointBtn.addEventListener('click', () => travelMap.dropPoint());
+function showPoint(): void {
+  pointBtn.disabled = travelMap.point === null;
+}
+
 function showMapTools(): void {
+  snapBtn.classList.toggle('active', state.snap);
+  roundBtn.classList.toggle('active', seq.song.round);
+  roundBtn.disabled = seq.song.route.length < 3;
+  showPoint();
   roamBtn.classList.toggle('active', seq.song.roam);
   for (const { b, n } of routeButtons) b.classList.toggle('active', n === seq.song.routeBars);
-  routeClear.disabled = seq.song.route.length < 2;
+  routeClear.disabled = !seq.song.route.length;
   travelMap.refresh();
 }
 
@@ -794,7 +952,7 @@ function showPlace(): void {
   }
   tripClear.disabled = !state.trip.length;
   $<HTMLButtonElement>('#trip-export').disabled = rendering || !state.trip.length;
-  const view = { places: atlas.all(), current: state.placeId, heading: atlas.heading?.id ?? null, trip: state.trip, at: atlas.stop };
+  const view = { places: atlas.all(), current: state.placeId, heading: atlas.heading?.id ?? null, trip: state.trip, at: atlas.stop, country, world: country(state.world) };
   placeList.update(view);
   world.update(view);
 }
@@ -875,7 +1033,11 @@ placeForm.addEventListener('submit', (e) => {
 placeInput.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeName();
 });
-placeInput.addEventListener('blur', () => setTimeout(closeName, 150));
+placeInput.addEventListener('blur', () =>
+  setTimeout(() => {
+    if (document.activeElement !== placeInput) closeName();
+  }, 150),
+);
 $('#place-save').addEventListener('click', () => {
   const { song } = seq;
   const { mine } = atlas;
@@ -890,7 +1052,8 @@ const plain = (s: string): string => slug(s.normalize('NFD').replace(/[^\x20-\x7
 const slug = (s: string): string => s.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'roam';
 
 $('#place-export').addEventListener('click', () => {
-  download(new Blob([JSON.stringify({ roam: 1, name: atlas.name, song: seq.song })], { type: 'application/json' }), `${slug(atlas.name)}.roam.json`);
+  const here = country(seq.song.land);
+  download(new Blob([JSON.stringify({ roam: 1, name: atlas.name, song: seq.song, ...(typeof here === 'string' ? {} : { theme: here }) })], { type: 'application/json' }), `${slug(atlas.name)}.roam.json`);
 });
 const placeFile = $<HTMLInputElement>('#place-file');
 $('#place-import').addEventListener('click', () => placeFile.click());
@@ -900,10 +1063,18 @@ placeFile.addEventListener('change', () => {
   if (!file) return;
   void file
     .text()
-    .then((text) => cleanPlace(JSON.parse(text)))
-    .catch(() => null)
-    .then((place) => {
+    .then((text) => {
+      const raw: unknown = JSON.parse(text);
+      return { place: cleanPlace(raw), theme: raw && typeof raw === 'object' && 'theme' in raw ? cleanOwn(raw.theme) : null };
+    })
+    .catch(() => ({ place: null, theme: null }))
+    .then(({ place, theme }) => {
       if (!place) return alert(`${file.name} is not a place`);
+      if (theme && place.song.land === theme.id) {
+        const own = welcome(theme, state.themes);
+        if (!state.themes.includes(own)) state.themes = [own, ...state.themes];
+        place.song.land = own.id;
+      }
       go(atlas.add(place.name, place.song));
       persist();
     });
@@ -961,7 +1132,7 @@ async function renderTrip(): Promise<void> {
     const f = files.find((x) => x.id === stop.id);
     if (!f) return [];
     const { bpm, land } = f.song;
-    return [{ file: f.file, place: f.name, land, bpm, stayBars: stop.bars, staySeconds: seconds(stop.bars, bpm), loopBars: roundBars(f.song), loopSeconds: seconds(roundBars(f.song), bpm) }];
+    return [{ file: f.file, place: f.name, land: baseOf(country(land)), theme: nameOf(country(land)), bpm, stayBars: stop.bars, staySeconds: seconds(stop.bars, bpm), loopBars: roundBars(f.song), loopSeconds: seconds(roundBars(f.song), bpm) }];
   });
   const plan = { roam: 1, blendBars: state.blend, fadeShare: state.fade, stops };
   const label = tripExport.textContent;
@@ -1020,11 +1191,12 @@ function showSide(side: Side): void {
   for (const b of sides.querySelectorAll<HTMLElement>('[data-side]')) b.classList.toggle('active', b.dataset.side === side);
   $('#places').hidden = side !== 'places';
   $('#browser').hidden = side !== 'sounds';
+  $('#themes').hidden = side !== 'themes';
   persist();
 }
 sides.addEventListener('click', (e) => {
   const side = (e.target as HTMLElement).closest<HTMLElement>('[data-side]')?.dataset.side;
-  if (side === 'places' || side === 'sounds') showSide(side);
+  if (side === 'places' || side === 'sounds' || side === 'themes') showSide(side);
 });
 
 let clipboard: SeqNote[] = [];
@@ -1040,6 +1212,7 @@ function showView(v: View): void {
   $('#world').hidden = v !== 'world';
   $('#world-tools').hidden = v !== 'world';
   walkKeys.clear();
+  showLand();
   travelMap.setAnimated(v === 'map');
   world.setAnimated(v === 'world');
   persist();
@@ -1084,7 +1257,7 @@ window.addEventListener('keydown', (e) => {
   if (typing(e)) return;
   if (e.metaKey || e.ctrlKey) {
     const k = e.code;
-    if (k === 'KeyZ' && !e.shiftKey) undo();
+    if (k === 'KeyZ') retrace(!e.shiftKey);
     else if (k === 'KeyA') roll.selectAll();
     else if (k === 'KeyC') clipboard = roll.copy();
     else if (k === 'KeyX') {
@@ -1129,6 +1302,11 @@ window.addEventListener('keydown', (e) => {
     roll.nudge(arrow[0] * (e.shiftKey ? 4 : 1), arrow[1] * (e.shiftKey ? 12 : 1));
     return;
   }
+  if (selected && (e.code === 'Minus' || e.code === 'Equal')) {
+    e.preventDefault();
+    roll.louder(e.code === 'Equal' ? 0.05 : -0.05);
+    return;
+  }
   if (e.repeat) return;
   if (digit && e.shiftKey) turnLoop(Number(digit[1]) - 1);
   else if (digit) pickLoop(Number(digit[1]) - 1);
@@ -1144,12 +1322,16 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyB' && onRoll) setTool('draw');
   else if (e.code === 'KeyV' && onRoll) setTool('lasso');
   else if (e.code === 'KeyC' && onRoll) setTool('erase');
+  else if (e.code === 'KeyQ' && onMap) setSnap(!state.snap);
+  else if (e.code === 'KeyQ' && onRoll) setTool('dynamics');
   else if (e.code === 'KeyZ') shift(-1);
   else if (e.code === 'KeyX') shift(1);
   else if ((e.code === 'Backspace' || e.code === 'Delete') && selected) roll.deleteSelected();
+  else if ((e.code === 'Backspace' || e.code === 'Delete') && onMap) travelMap.dropPoint();
   else if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') step(-1);
   else if (e.code === 'ArrowRight' || e.code === 'ArrowDown') step(1);
   else if (e.code === 'Escape' && selected) roll.deselect();
+  else if (e.code === 'Escape' && onMap && travelMap.unpick()) showPoint();
   else if (e.code === 'Escape') {
     seq.setRecording(false);
     atlas.end();

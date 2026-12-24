@@ -1,7 +1,8 @@
 import type { Macros } from '../audio/patch.ts';
-import { inkOf, mix, type Ink } from './ink.ts';
+import { mix } from '../colour.ts';
+import { inkOf, type Ink } from './ink.ts';
 import { noise3 } from './noise.ts';
-import { plant, reliefOf, shown, stamp, type Ground, type Planted } from './terrain.ts';
+import { plant, reliefOf, shown, Sprites, stamp, type Ground, type Planted } from './terrain.ts';
 
 export interface Scene {
   macros: Macros;
@@ -66,6 +67,7 @@ export class Contour {
   private relief: Float32Array = new Float32Array(0);
   private planted: Planted[] = [];
   private steps: string[] = [];
+  private readonly sprites = new Sprites();
 
   constructor(canvas: HTMLCanvasElement, read: () => Scene, over: (g: CanvasRenderingContext2D, width: number, height: number) => void) {
     this.canvas = canvas;
@@ -92,6 +94,7 @@ export class Contour {
   restyle(): void {
     this.ink = inkOf(this.canvas);
     this.steps = [];
+    this.sprites.forget();
     this.refresh();
   }
 
@@ -115,6 +118,7 @@ export class Contour {
     g.setTransform(scale, 0, 0, scale, 0, 0);
     g.lineCap = 'round';
     g.lineJoin = 'round';
+    g.imageSmoothingEnabled = false;
     this.draw();
   }
 
@@ -158,8 +162,8 @@ export class Contour {
     for (const p of this.planted) {
       const seen = shown(p.mark, this.field[Math.round(p.y / CELL) * this.cols + Math.round(p.x / CELL)] ?? 0);
       if (!seen) continue;
-      g.globalAlpha = seen * 0.6;
-      stamp(g, p);
+      g.globalAlpha = seen * (p.mark.item ? 0.9 : 0.6);
+      stamp(g, p, this.sprites, ink);
     }
     g.globalAlpha = 1;
     this.over(g, width, height);

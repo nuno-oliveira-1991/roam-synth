@@ -1,10 +1,10 @@
-import type { Land } from './lands.ts';
+import type { Country, LandId } from './lands.ts';
 import type { Place } from './places.ts';
 import { away, type Spot } from './walk.ts';
 
 export interface Site extends Spot {
   place: Place;
-  land: Land;
+  land: Country;
 }
 
 const HOMES: Record<string, [number, number]> = {
@@ -24,9 +24,9 @@ const HOMES: Record<string, [number, number]> = {
 
 const FREE: Spot[] = Array.from({ length: 13 * 9 }, (_, i) => ({ x: 0.05 + (i % 13) * 0.068, y: 0.1 + Math.floor(i / 13) * 0.1 }));
 
-export function sitesOf(places: readonly Place[]): Site[] {
+export function sitesOf(places: readonly Place[], country: (id: LandId) => Country): Site[] {
   const sites: Site[] = [];
-  const settle = (place: Place, { x, y }: Spot): number => sites.push({ x, y, place, land: place.song.land });
+  const settle = (place: Place, { x, y }: Spot): number => sites.push({ x, y, place, land: country(place.song.land) });
   for (const place of places) {
     const home = HOMES[place.id];
     if (home) settle(place, { x: home[0], y: home[1] });

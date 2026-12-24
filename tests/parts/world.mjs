@@ -9,7 +9,7 @@ export default async function world({ page, step, shot }) {
   const site = (id) =>
     page.evaluate(async (wanted) => {
       const { sitesOf } = await import('/src/world.ts');
-      const { x, y } = sitesOf(window.roam.atlas.all()).find((s) => s.place.id === wanted);
+      const { x, y } = sitesOf(window.roam.atlas.all(), () => 'plain').find((s) => s.place.id === wanted);
       return { x, y };
     }, id).then(({ x, y }) => [box.x + x * box.width, box.y + y * box.height]);
 
@@ -161,7 +161,7 @@ export default async function world({ page, step, shot }) {
     const { away } = await import('/src/walk.ts');
     const all = window.roam.atlas.all();
     const mine = Array.from({ length: 6 }, (_, i) => ({ id: `mine:${i}`, name: `mine ${i}`, kind: 'mine', song: songOf(all[0]) }));
-    const sites = sitesOf([...mine, ...all]);
+    const sites = sitesOf([...mine, ...all], () => 'plain');
     return Math.min(...sites.flatMap((a, i) => sites.slice(i + 1).map((b) => away(a, b))));
   });
   assert.ok(closest > 0.1, `${closest}`);

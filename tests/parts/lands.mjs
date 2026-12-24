@@ -45,16 +45,41 @@ export default async function lands({ page, step, shot }) {
   });
   for (const { land, fg, dim } of contrast) assert.ok(fg > 12 && dim > 4.5, `${land} ${fg} ${dim}`);
 
-  step('a theme you pick stays at every place and after a reload');
-  await page.selectOption('#theme', 'plain');
-  assert.equal(await ground(), 'rgb(0, 0, 0)');
+  step('the world has a theme of its own, worn at every place only when asked, and kept');
   await visit('desert:first light');
+  await page.keyboard.press('i');
   assert.equal(await theme(), 'plain');
-  await saved(() => JSON.parse(localStorage.getItem('roam:v1') ?? '{}').theme === 'plain');
-  await reload();
-  assert.equal(await theme(), 'plain');
-  await page.selectOption('#theme', 'place');
+  await page.selectOption('#world-theme', 'space');
+  assert.equal(await theme(), 'space');
+  await shot('world-space');
+  await page.keyboard.press('m');
   assert.equal(await theme(), 'desert');
+  await page.keyboard.press('i');
+  await page.click('#everywhere');
+  await page.keyboard.press('m');
+  assert.deepEqual([await theme(), await page.inputValue('#land')], ['space', 'desert']);
+  await saved(() => JSON.parse(localStorage.getItem('roam:v1') ?? '{}').everywhere === true);
+  await reload();
+  assert.equal(await theme(), 'space');
+  await page.keyboard.press('i');
+  await page.click('#everywhere');
+  await page.keyboard.press('m');
+  assert.equal(await theme(), 'desert');
+
+  step('colours chosen before the world had a theme become the theme of the world, everywhere');
+  const older = (fixed) =>
+    page.evaluate(async (value) => {
+      const { load } = await import('/src/store.ts?older');
+      const was = localStorage.getItem('roam:v1');
+      const before = JSON.parse(was);
+      delete before.world;
+      delete before.everywhere;
+      localStorage.setItem('roam:v1', JSON.stringify({ ...before, theme: value }));
+      const { world, everywhere } = load();
+      localStorage.setItem('roam:v1', was);
+      return [world, everywhere];
+    }, fixed);
+  assert.deepEqual([await older('jungle'), await older('place')], [['jungle', true], ['plain', false]]);
 
   step('the land is a change to a place: it is kept with it, and the factory place stays as it was');
   await page.selectOption('#land', 'water');
@@ -74,11 +99,10 @@ export default async function lands({ page, step, shot }) {
   await page.evaluate(() => {
     const before = JSON.parse(localStorage.getItem('roam:v1'));
     delete before.song.land;
-    delete before.theme;
     localStorage.setItem('roam:v1', JSON.stringify(before));
   });
   await reload();
-  assert.deepEqual([await theme(), await page.inputValue('#bpm'), await page.inputValue('#theme')], ['desert', '71', 'place']);
+  assert.deepEqual([await theme(), await page.inputValue('#bpm')], ['desert', '71']);
 
   step('sounds are found by their land');
   await page.click('[data-side="sounds"]');

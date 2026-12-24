@@ -1,9 +1,10 @@
 import type { Trail } from './audio/engine.ts';
 import { clamp, cleanMacros, cleanPatch, type Macros, type Patch } from './audio/patch.ts';
 import { UNITY } from './audio/strip.ts';
-import { landOf, type Land } from './lands.ts';
+import { History } from './history.ts';
+import { landOf, type LandId } from './lands.ts';
 import { SCALES, stray } from './scales.ts';
-import { along, thin, type Spot } from './walk.ts';
+import { along, curve, thin, type Spot } from './walk.ts';
 
 export const STEPS_PER_BAR = 16;
 
@@ -58,7 +59,8 @@ export interface Song {
   you: Spot;
   route: Spot[];
   routeBars: number;
-  land: Land;
+  round: boolean;
+  land: LandId;
 }
 
 export function homeSpot(i: number): Spot {
@@ -83,6 +85,7 @@ export function emptySong(sound: Sound): Song {
     you: { x: 0.5, y: 0.5 },
     route: [],
     routeBars: 16,
+    round: false,
     land: 'plain',
   };
 }
@@ -131,6 +134,7 @@ export function cleanSong(raw: unknown, fallback: Sound): Song {
   song.you = cleanSpot(r.you, song.you);
   song.route = Array.isArray(r.route) ? thin(r.route.map((p: unknown) => cleanSpot(p, song.you))) : [];
   song.routeBars = (ROUTE_CHOICES as readonly number[]).includes(num(r.routeBars, 16)) ? num(r.routeBars, 16) : 16;
+  song.round = r.round === true;
   song.land = landOf(r.land);
   if (Array.isArray(r.loops)) {
     r.loops.slice(0, LOOP_COUNT).forEach((l: unknown, i) => {
@@ -185,9 +189,11 @@ export function dueAt(song: Song, loop: Loop, step: number, random: () => number
     }));
 }
 
+export const wayOf = ({ route, round }: Pick<Song, 'route' | 'round'>): readonly Spot[] => (round && route.length > 2 ? curve(route) : route);
+
 export function youAt(song: Song, step: number): Spot {
   if (song.route.length < 2) return song.you;
-  return along(song.route, step / (song.routeBars * STEPS_PER_BAR)) ?? song.you;
+  return along(wayOf(song), step / (song.routeBars * STEPS_PER_BAR)) ?? song.you;
 }
 
 export interface SeqHost {
@@ -226,6 +232,7 @@ export class Sequencer {
   playing = false;
   recording = false;
   queued: number | null = null;
+  readonly history = new History();
   private active: boolean[] = [];
   private readonly host: SeqHost;
   private next: Mark = { step: 0, time: 0, loop: 0, local: 0 };
@@ -234,12 +241,12 @@ export class Sequencer {
   private timer = 0;
   private readonly skip = new Map<SeqNote, number>();
   private readonly held = new Map<number, { loop: number; at: number; time: number; velocity: number }>();
-  private readonly undoStack: string[] = [];
   private takeSaved = false;
 
   constructor(song: Song, host: SeqHost) {
     this.song = song;
     this.host = host;
+    for (const withOn of [false, true]) this.history.register(withOn ? 'turned' : 'notes', { take: () => this.snapshot(withOn), put: (body) => this.restore(body) });
   }
 
   get loop(): Loop {
@@ -344,31 +351,33 @@ export class Sequencer {
   }
 
   remember(withOn = false): void {
-    this.undoStack.push(JSON.stringify({ loops: this.song.loops.map((l) => ({ bars: l.bars, notes: l.notes })), route: this.song.route, on: withOn ? this.song.loops.map((l) => l.on) : null }));
-    if (this.undoStack.length > 100) this.undoStack.shift();
+    this.history.keep(withOn ? 'turned' : 'notes');
   }
 
-  undo(): boolean {
-    const last = this.undoStack.pop();
-    if (!last) return false;
-    const snapshot = JSON.parse(last) as { loops: unknown; route: unknown; on: boolean[] | null };
-    const { loops: back, route } = cleanSong({ loops: snapshot.loops, route: snapshot.route }, this.loop.sound);
-    this.song.route = route;
+  private snapshot(withOn: boolean): string {
+    const { loops, route, round } = this.song;
+    return JSON.stringify({ loops: loops.map(({ bars, notes, spot }) => ({ bars, notes, spot })), route, round, on: withOn ? loops.map((l) => l.on) : null });
+  }
+
+  private restore(body: string): void {
+    const kept = JSON.parse(body) as { loops: unknown; route: unknown; round: unknown; on: boolean[] | null };
+    const { loops: back, route, round } = cleanSong({ loops: kept.loops, route: kept.route, round: kept.round }, this.loop.sound);
+    Object.assign(this.song, { route, round });
     this.song.loops.forEach((l, i) => {
       const b = back[i];
       if (!b) return;
       l.bars = b.bars;
       l.notes = b.notes;
-      l.on = snapshot.on?.[i] ?? l.on;
+      l.spot = b.spot;
+      l.on = kept.on?.[i] ?? l.on;
     });
     this.skip.clear();
-    return true;
   }
 
   forget(): void {
     this.held.clear();
     this.skip.clear();
-    this.undoStack.length = 0;
+    this.history.forget();
     this.takeSaved = false;
   }
 

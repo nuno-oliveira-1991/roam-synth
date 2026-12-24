@@ -1,15 +1,16 @@
+import { mix } from '../colour.ts';
 import { snap } from '../scales.ts';
 import type { Loop, SeqNote } from '../sequencer.ts';
 import { STEPS_PER_BAR, stepsOf, withoutDoubles } from '../sequencer.ts';
-import { inkOf, mix, type Ink } from './ink.ts';
+import { inkOf, type Ink } from './ink.ts';
 import { layout, noteName } from './keyboard.ts';
 
-export type Tool = 'draw' | 'lasso' | 'erase';
+export type Tool = 'draw' | 'lasso' | 'erase' | 'dynamics';
 
 export interface RollEvents {
   before: () => void;
   changed: () => void;
-  preview: (note: number) => void;
+  preview: (note: number, velocity?: number) => void;
   selected: (count: number) => void;
   hover: (where: string) => void;
 }
@@ -18,6 +19,7 @@ type Drag =
   | { mode: 'draw'; note: SeqNote; y: number; stretched: boolean }
   | { mode: 'length'; notes: SeqNote[]; from: number[]; step: number }
   | { mode: 'move'; notes: SeqNote[]; from: { step: number; note: number }[]; step: number; pitch: number; x: number; y: number; moved: boolean; click: SeqNote | null }
+  | { mode: 'loud'; notes: SeqNote[]; from: number[]; share: number[]; hit: SeqNote; y: number; moved: boolean; heard: number; shift: boolean }
   | { mode: 'lasso'; path: [number, number][]; add: boolean }
   | { mode: 'erase'; erased: boolean };
 
@@ -31,6 +33,14 @@ function inside(x: number, y: number, path: [number, number][]): boolean {
   }
   return hit;
 }
+
+const SOFTEST = 0.05;
+
+const TRAVEL = 130;
+
+const HEARD = 0.12;
+
+const loudness = (v: number): number => Math.round(Math.min(1, Math.max(SOFTEST, v)) * 100) / 100;
 
 const SHOWN = 8 * STEPS_PER_BAR;
 
@@ -63,6 +73,7 @@ export class Roll {
   private wheeled = 0;
   private ghost: { note: number; step: number } | null = null;
   private lastLength = 1;
+  private lastVelocity = 0.8;
   private ink: Ink;
   private shades: Shades;
   private width = 1;
@@ -158,6 +169,16 @@ export class Roll {
     if (first + by < this.top || first + by >= this.top + this.shown) this.scroll(first + by);
     this.settle(loop, sel);
     if (semitones && sel[0]) this.events.preview(sel[0].note);
+    this.events.changed();
+    return true;
+  }
+
+  louder(by: number): boolean {
+    if (!this.selection.size) return false;
+    this.events.before();
+    for (const n of this.selection) n.velocity = loudness(n.velocity + by);
+    const [first] = this.selection;
+    if (first) this.events.preview(first.note, first.velocity);
     this.events.changed();
     return true;
   }
@@ -305,9 +326,12 @@ export class Roll {
       }
       const on = head !== null && head >= n.step && head < n.step + n.length;
       const sel = this.selection.has(n);
-      g.globalAlpha = on || sel ? 1 : 0.3 + 0.45 * n.velocity;
+      const loud = Math.max(1, Math.round(r.w * n.velocity));
       g.fillStyle = fg;
+      g.globalAlpha = on ? 0.6 : 0.24;
       g.fillRect(r.x, r.y, r.w, r.h);
+      g.globalAlpha = on || sel ? 1 : 0.4 + 0.4 * n.velocity;
+      g.fillRect(r.x + Math.floor((r.w - loud) / 2), r.y, loud, r.h);
       g.globalAlpha = 1;
       if (sel) {
         g.strokeStyle = fg;
@@ -361,15 +385,24 @@ export class Roll {
     const bar = Math.floor(step / STEPS_PER_BAR) + 1;
     const beat = Math.floor((step % STEPS_PER_BAR) / 4) + 1;
     const at = `${noteName(hit?.note ?? (this.tool === 'draw' ? this.drawnPitch(x) : this.pitchAt(x)))} · ${bar}.${beat}.${(step % 4) + 1}`;
-    return hit ? `${at} · ${hit.length} step${hit.length > 1 ? 's' : ''}` : at;
+    return hit ? `${at} · ${hit.length} step${hit.length > 1 ? 's' : ''} · ${Math.round(hit.velocity * 100)}% loud` : at;
   }
 
   private cursor(x: number, y: number, shift: boolean): string {
     if (this.tool === 'erase') return 'not-allowed';
     const hit = this.noteAt(x, y);
+    if (this.tool === 'dynamics') return hit ? 'ns-resize' : 'crosshair';
     if (hit && this.onTail(hit, y)) return 'ns-resize';
     if (hit) return this.tool === 'draw' && !this.selection.has(hit) ? 'pointer' : 'move';
     return this.tool === 'lasso' || shift ? 'crosshair' : 'cell';
+  }
+
+  private grip(hit: SeqNote, y: number, shift: boolean): Drag {
+    const notes = this.selection.has(hit) ? [...this.selection] : [hit];
+    const first = Math.min(...notes.map((n) => n.step));
+    const last = Math.max(...notes.map((n) => n.step));
+    const share = notes.map((n) => (shift && last > first ? (n.step - first) / (last - first) : 1));
+    return { mode: 'loud', notes, from: notes.map((n) => n.velocity), share, hit, y, moved: false, heard: hit.velocity, shift };
   }
 
   private wire(): void {
@@ -408,6 +441,10 @@ export class Roll {
         return;
       }
       const hit = this.noteAt(x, y);
+      if (hit && (this.tool === 'dynamics' || e.altKey)) {
+        this.drag = this.grip(hit, y, e.shiftKey);
+        return;
+      }
       if (hit) {
         if (e.shiftKey) {
           if (this.selection.has(hit)) this.selection.delete(hit);
@@ -437,7 +474,7 @@ export class Roll {
         this.draw();
         return;
       }
-      if (this.tool === 'lasso' || e.shiftKey) {
+      if (this.tool === 'lasso' || this.tool === 'dynamics' || e.shiftKey) {
         if (!e.shiftKey) this.select([]);
         this.drag = { mode: 'lasso', path: [[x, y]], add: e.shiftKey };
         this.draw();
@@ -446,7 +483,7 @@ export class Roll {
       if (this.selection.size) this.select([]);
       this.events.before();
       const step = this.stepAt(y);
-      const note: SeqNote = { step, length: Math.min(this.lastLength, this.total - step), note: this.drawnPitch(x), velocity: 0.8 };
+      const note: SeqNote = { step, length: Math.min(this.lastLength, this.total - step), note: this.drawnPitch(x), velocity: this.lastVelocity };
       loop.notes.push(note);
       this.drag = { mode: 'draw', note, y, stretched: false };
       this.events.preview(note.note);
@@ -476,6 +513,19 @@ export class Roll {
           this.lastLength = length;
           this.events.changed();
         }
+      } else if (d.mode === 'loud') {
+        if (!d.moved && Math.abs(y - d.y) < 3) return;
+        if (!d.moved) this.events.before();
+        d.moved = true;
+        const by = (d.y - y) / TRAVEL;
+        d.notes.forEach((n, i) => (n.velocity = loudness((d.from[i] ?? n.velocity) + by * (d.share[i] ?? 1))));
+        if (d.notes.length === 1) this.lastVelocity = d.hit.velocity;
+        this.events.hover(d.notes.length > 1 ? `${d.notes.length} notes · ${Math.round(Math.min(...d.notes.map((n) => n.velocity)) * 100)} to ${Math.round(Math.max(...d.notes.map((n) => n.velocity)) * 100)}% loud` : `${noteName(d.hit.note)} · ${Math.round(d.hit.velocity * 100)}% loud`);
+        if (Math.abs(d.hit.velocity - d.heard) >= HEARD) {
+          d.heard = d.hit.velocity;
+          this.events.preview(d.hit.note, d.hit.velocity);
+        }
+        this.events.changed();
       } else if (d.mode === 'length') {
         const by = this.stepAt(y) - d.step;
         d.notes.forEach((n, i) => (n.length = Math.max(1, Math.min(total - n.step, (d.from[i] ?? 1) + by))));
@@ -527,6 +577,9 @@ export class Roll {
         const gone = d.click;
         this.loop.notes = this.loop.notes.filter((n) => n !== gone);
         this.events.changed();
+      } else if (d.mode === 'loud' && !d.moved) {
+        if (!d.shift) this.select([d.hit]);
+        else this.select(this.selection.has(d.hit) ? [...this.selection].filter((n) => n !== d.hit) : [...this.selection, d.hit]);
       } else if (d.mode === 'lasso') {
         const row = this.row;
         const caught = this.loop.notes.filter((n) => {

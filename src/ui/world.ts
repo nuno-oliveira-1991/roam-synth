@@ -5,6 +5,7 @@ import { timeOf } from './dom.ts';
 import { Contour } from './contour.ts';
 import { inkOf, type Ink } from './ink.ts';
 import type { PlaceView } from './places.ts';
+import type { World } from './terrain.ts';
 
 export interface WorldEvents {
   macros: () => Macros;
@@ -37,8 +38,9 @@ export class WorldMap {
   private readonly canvas: HTMLCanvasElement;
   private readonly events: WorldEvents;
   private readonly contour: Contour;
-  private view: PlaceView = { places: [], current: '', heading: null, trip: [], at: null };
+  private view: PlaceView = { places: [], current: '', heading: null, trip: [], at: null, country: () => 'plain', world: 'plain' };
   private sites: Site[] = [];
+  private ground: World = { sites: [], rest: 'plain' };
   private known = '';
   private drag: Drag | null = null;
   private leg: number | null = null;
@@ -50,7 +52,7 @@ export class WorldMap {
     this.ink = inkOf(canvas);
     this.contour = new Contour(
       canvas,
-      () => ({ macros: events.macros(), level: events.level(), hills: this.sites.map(({ x, y, place }) => ({ x, y, height: place.id === this.view.current ? 0.5 : 0.25, width: 0.3 })), land: this.sites }),
+      () => ({ macros: events.macros(), level: events.level(), hills: this.sites.map(({ x, y, place }) => ({ x, y, height: place.id === this.view.current ? 0.5 : 0.25, width: 0.3 })), land: this.ground }),
       (g, w, h) => this.overlay(g, w, h),
     );
     canvas.title = TITLE;
@@ -59,10 +61,11 @@ export class WorldMap {
 
   update(view: PlaceView): void {
     this.view = view;
-    const key = JSON.stringify(view.places.map((p) => [p.id, p.name, p.song.land]));
+    const key = JSON.stringify([view.world, view.places.map((p) => [p.id, p.name, view.country(p.song.land)])]);
     if (key !== this.known) {
       this.known = key;
-      this.sites = sitesOf(view.places);
+      this.sites = sitesOf(view.places, view.country);
+      this.ground = { sites: this.sites, rest: view.world };
     }
     this.contour.refresh();
   }

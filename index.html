@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="a warm synth in the browser: eight loops that play together, places to keep them in, and a map to walk among them" />
+    <meta name="color-scheme" content="dark light" />
     <title>-R-O-A-M-</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='black'/%3E%3Cpath d='M3 10c1-4 6-6 9-4s2 6-1 6-6 1-8-2z' fill='none' stroke='white'/%3E%3C/svg%3E" />
   </head>
@@ -30,8 +31,6 @@
         <span class="grow"></span>
         <span id="midi" class="dim">midi</span>
         <span class="sep"></span>
-        <label class="field" title="the colours of the screen">colours <select id="theme"></select></label>
-        <span class="sep"></span>
         <button id="tape" type="button" class="btn" title="record everything you hear to a wav file · click again to stop and keep it">tape</button>
         <label class="field" title="output level">vol <input id="volume" type="range" min="0" max="100" title="output level" /></label>
         <span id="unsaved" title="your last changes are only in this tab: the browser could not keep them, its storage is full or turned off · export keeps the place as a file, deleting places or sounds makes room" hidden>not saved</span>
@@ -51,6 +50,7 @@
             <div class="seg" id="sides">
               <button type="button" class="btn" data-side="places" title="places: whole songs of eight loops to travel between">places</button>
               <button type="button" class="btn" data-side="sounds" title="sounds for the current loop">sounds</button>
+              <button type="button" class="btn" data-side="themes" title="themes: the shape, the colours and the items of a place or the world, and your own to make">themes</button>
             </div>
           </div>
           <section id="places" aria-label="places">
@@ -91,6 +91,48 @@
               </form>
             </div>
           </section>
+          <section id="themes" aria-label="themes" hidden>
+            <div class="side-head">
+              <span class="dim" title="what the theme you pick or change below belongs to: the place you are at, or the world while you look at it">theme of</span>
+              <span id="theme-of"></span>
+            </div>
+            <div id="theme-body">
+              <ul id="theme-list"></ul>
+              <div id="theme-editor" hidden>
+                <div id="theme-colours"></div>
+                <label class="field" title="the shape of the land under this theme">shape <select id="theme-shape"></select></label>
+                <div id="items"></div>
+                <div id="item-editor">
+                  <div id="canvas-row">
+                    <canvas id="pixels" width="336" height="336" title="the item, square by square · click or drag to draw · start on a square of the same colour, or right-drag, to rub out"></canvas>
+                    <div id="inks"></div>
+                  </div>
+                  <div class="item-row">
+                    <label class="field" title="where the item stands">on <select id="item-ground"></select></label>
+                    <span class="dim" title="how big the item is on the map">size</span>
+                    <div class="seg" id="item-size"></div>
+                  </div>
+                  <label class="field" title="how many of the item there are">often <input id="item-often" type="range" min="0" max="100" title="how many of the item there are, from none to many" /></label>
+                  <div class="item-row">
+                    <button id="item-flip" type="button" class="btn" title="turn the item round, left to right">flip</button>
+                    <button id="item-clear" type="button" class="btn" title="rub out the whole item · undo brings it back">clear</button>
+                    <button id="item-remove" type="button" class="btn" title="take the item out of the theme · undo brings it back">remove</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="place-foot">
+              <div id="theme-actions">
+                <button id="theme-new" type="button" class="btn" title="make a theme of your own, starting from this one, and use it here">new</button>
+                <button id="theme-rename" type="button" class="btn" title="rename this theme of yours">rename</button>
+                <button id="theme-undo" type="button" class="btn" title="take back the last change · ⌘z">undo</button>
+                <button id="theme-redo" type="button" class="btn" title="make the change again · ⇧⌘z">redo</button>
+              </div>
+              <form id="theme-form" hidden>
+                <input id="theme-input" placeholder="name" maxlength="40" autocomplete="off" title="a name for the theme · enter keeps it, esc cancels" />
+              </form>
+            </div>
+          </section>
         </aside>
 
         <section id="stage">
@@ -105,12 +147,15 @@
               <button type="button" class="btn" data-tool="draw" title="draw · click to add a note, drag down to make it longer; click a note to remove it, drag it to move it, drag its lower edge to resize · shift-drag lassoes · b">draw</button>
               <button type="button" class="btn" data-tool="lasso" title="lasso · drag round notes to select them (shift adds), then drag them, ↑ ↓ ← → to nudge, ⌫ to delete, ⌘c ⌘v to copy · v">lasso</button>
               <button type="button" class="btn" data-tool="erase" title="erase · click or drag over notes to remove them; right-drag erases with any tool · c">erase</button>
+              <button type="button" class="btn" data-tool="dynamics" title="dynamics · drag a note up to make it louder, down for softer: the wider its bright part, the louder · drag round notes to change them together · shift-drag one of them: a crescendo, from the first to the last · ⌥-drag does it with any tool · q">dynamics</button>
             </div>
             <button id="delete" type="button" class="btn" title="remove the selected notes · ⌫" disabled>delete</button>
             <span class="sep"></span>
             <div class="seg" id="bars"></div>
             <button id="dup" type="button" class="btn" title="copy the current loop, notes and sound, into the next empty loop, go there and play the copy in its place">dup</button>
-            <button id="undo" type="button" class="btn" title="take back the last change to the notes or the path · ⌘z">undo</button>
+            <span class="sep"></span>
+            <button id="undo" type="button" class="btn" title="take back the last change · ⌘z">undo</button>
+            <button id="redo" type="button" class="btn" title="make the change again · ⇧⌘z">redo</button>
             <span class="grow"></span>
             <span id="where" class="dim"></span>
           </div>
@@ -120,13 +165,18 @@
             <span class="sep"></span>
             <div class="seg" id="map-tool">
               <button type="button" class="btn" data-tool="walk" title="walk · drag on the map to go there, or use the arrow keys · drag a loop to move it, click it to edit it, shift-click to turn it on or off · b">walk</button>
-              <button type="button" class="btn" data-tool="route" title="draw path · drag on the map to draw the way you walk while the loops play, round and round · drag the path itself to pull it into shape · v">draw path</button>
+              <button type="button" class="btn" data-tool="route" title="draw path · the way you walk while the loops play, round and round · drag: draw it freely · click: add a point · drag a point or the line to shape it, right-click a point to take it out · v">draw path</button>
             </div>
+            <button id="snap" type="button" class="btn" title="snap: points of the path land on the loops, and line up with each other · q">snap</button>
+            <button id="round" type="button" class="btn" title="round: the path bends smoothly through its points, or goes straight from one to the next">round</button>
             <div class="seg" id="route-bars"></div>
-            <button id="route-clear" type="button" class="btn" title="remove the path and stay where you are">clear path</button>
-            <button id="path-undo" type="button" class="btn" title="take back the last change to the path or the notes · ⌘z">undo</button>
+            <button id="point-remove" type="button" class="btn" title="take the point you clicked out of the path · ⌫">remove point</button>
+            <button id="route-clear" type="button" class="btn" title="remove the path and stay where you are · undo brings it back">clear path</button>
+            <span class="sep"></span>
+            <button id="path-undo" type="button" class="btn" title="take back the last change · ⌘z">undo</button>
+            <button id="path-redo" type="button" class="btn" title="make the change again · ⇧⌘z">redo</button>
             <span class="grow"></span>
-            <label class="field" title="what the map of this place looks like">land <select id="land"></select></label>
+            <label class="field" title="the theme of this place">theme <select id="land"></select></label>
           </div>
 
           <div id="world-tools" class="tools" hidden>
@@ -139,6 +189,9 @@
             <span class="sep"></span>
             <button id="trip-clear" type="button" class="btn" title="empty the trip, to draw a new one">clear trip</button>
             <button id="trip-export" type="button" class="btn" title="make a zip with a wav of each place on the trip, each a whole round that loops without a seam, and trip.json with the order, times and blend · for a game">export trip</button>
+            <span class="grow"></span>
+            <label class="field" title="the theme of the world">theme <select id="world-theme"></select></label>
+            <button id="everywhere" type="button" class="btn" title="wear the colours of the world at every place too, instead of each place's own">everywhere</button>
           </div>
 
           <div id="controls">

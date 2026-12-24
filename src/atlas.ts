@@ -11,6 +11,7 @@ function print(song: Song): string {
     song.scale,
     song.route,
     song.routeBars,
+    song.round,
     song.land,
     song.loops.map((l) => [l.bars, l.notes.map((n) => [n.step, n.note, n.length, n.velocity]).sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0)), l.sound.patch, l.sound.macros, l.level, l.pan, l.chance, l.wander, l.spot]),
   ]);
@@ -205,6 +206,9 @@ export class Atlas {
     for (const p of state.places) this.rename(p, p.name);
     if (this.find(state.visit)) state.visit = fresh();
     state.user = blend(was.user, now.user, state.user, (p) => p.id);
+    const drawn = new Map(was.themes.map((t) => [t.id, JSON.stringify(t)]));
+    const redrawn = new Map(now.themes.filter((t) => drawn.get(t.id) !== JSON.stringify(t)).map((t) => [t.id, t]));
+    state.themes = blend(was.themes, now.themes, state.themes, (t) => t.id).map((t) => (drawn.get(t.id) === JSON.stringify(t) ? (redrawn.get(t.id) ?? t) : t));
     state.starred = blend(was.starred, now.starred, state.starred, (s) => s);
     if (laid(state.trip) === laid(was.trip) && laid(now.trip) !== laid(was.trip)) this.relay(now.trip);
     this.take((s) => !this.find(s.id));

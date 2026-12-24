@@ -100,18 +100,22 @@ export default async function roam({ page, step, shot }) {
   await page.mouse.move(...to(0.5, 0.85), { steps: 8 });
   await page.mouse.move(...to(0.92, 0.9), { steps: 8 });
   await page.mouse.up();
-  assert.ok((await page.evaluate(() => window.roam.seq.song.route.length)) > 5);
+  assert.ok((await page.evaluate(() => window.roam.seq.song.route.length)) >= 3);
   const path = () => page.evaluate(() => window.roam.seq.song.route.map((p) => ({ ...p })));
   const drawn = await path();
-  await page.mouse.move(...to(0.5, 0.85));
+  const [onx, ony] = await page.evaluate(async () => {
+    const { x, y } = (await import('/src/sequencer.ts')).wayOf(window.roam.seq.song)[6];
+    return [x, y];
+  });
+  await page.mouse.move(...to(onx, ony));
   assert.match(await page.getAttribute('#contour', 'title'), /pull it into shape/);
   await page.mouse.down();
-  await page.mouse.move(...to(0.5, 0.6), { steps: 5 });
+  await page.mouse.move(...to(onx + 0.03, 0.6), { steps: 5 });
   await page.mouse.up();
   const pulled = await path();
   const highest = (r) => Math.min(...r.map((p) => p.y));
   assert.ok(Math.abs(highest(pulled) - 0.6) < 0.05 && highest(drawn) > 0.8, `${highest(drawn)} ${highest(pulled)}`);
-  assert.ok(Math.min(...pulled.map((p) => Math.hypot(p.x - 0.1, p.y - 0.9))) < 0.02);
+  assert.ok(pulled.length === drawn.length + 1 && drawn.every((p) => pulled.some((q) => q.x === p.x && q.y === p.y)));
   await page.waitForTimeout(80);
   await shot('path');
   await page.click('#path-undo');
@@ -120,6 +124,50 @@ export default async function roam({ page, step, shot }) {
   assert.deepEqual(await path(), []);
   await page.keyboard.press('Meta+z');
   assert.deepEqual(await path(), drawn);
+  await page.keyboard.press('Meta+Shift+z');
+  assert.deepEqual(await path(), []);
+  assert.equal(await page.isDisabled('#path-redo'), true);
+
+  step('a path is built point by point: points land on the loops and line up, and come out again');
+  const spots = await page.evaluate(() => window.roam.seq.song.loops.map((l) => ({ ...l.spot })));
+  await page.mouse.click(...to(spots[1].x + 0.008, spots[1].y + 0.01));
+  await page.mouse.click(...to(0.5, 0.9));
+  await page.mouse.click(...to(0.8, 0.903));
+  const built = await path();
+  assert.deepEqual(built[0], spots[1]);
+  assert.equal(built.length, 3);
+  assert.equal(built[1].y, built[2].y);
+  assert.equal(await page.evaluate(() => window.roam.seq.song.round), true);
+  const way = () => page.evaluate(async () => (await import('/src/sequencer.ts')).wayOf(window.roam.seq.song).length);
+  assert.ok((await way()) > 30);
+  await page.waitForTimeout(80);
+  await shot('points');
+  await page.click('#round');
+  assert.equal(await way(), 3);
+  await page.keyboard.press('q');
+  await page.mouse.click(...to(0.3, 0.907));
+  assert.notEqual((await path())[3].y, built[1].y);
+  await page.keyboard.press('Backspace');
+  assert.deepEqual(await path(), built);
+  assert.equal(await page.isDisabled('#point-remove'), true);
+  await page.mouse.click(...to(0.5, 0.9), { button: 'right' });
+  assert.equal((await path()).length, 2);
+  await page.keyboard.press('Meta+z');
+  assert.deepEqual(await path(), built);
+  await page.keyboard.press('q');
+
+  step('a loop dragged to a new spot comes back with undo');
+  await page.keyboard.press('b');
+  await page.mouse.move(...to(spots[1].x, spots[1].y));
+  await page.mouse.down();
+  await page.mouse.move(...to(0.4, 0.5), { steps: 4 });
+  await page.mouse.up();
+  assert.ok((await page.evaluate(() => window.roam.seq.song.loops[1].spot.x)) > 0.38);
+  await page.keyboard.press('Meta+z');
+  assert.deepEqual(await page.evaluate(() => ({ ...window.roam.seq.song.loops[1].spot })), spots[1]);
+
+  step('the path is walked round and round while the loops play');
+  await page.evaluate((route) => Object.assign(window.roam.seq.song, { route }), drawn);
   const worn = await page.evaluate(async () => {
     const { thin } = await import('/src/walk.ts');
     return [30, 62].map((slow) => {

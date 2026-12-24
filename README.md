@@ -13,6 +13,8 @@ npm run build      # type-checks, then builds to dist/
 npm test           # type-checks, then plays it in headless Chrome, in parts side by side
 ```
 
+Play it at [roam-synth.netlify.app](https://roam-synth.netlify.app/).
+
 No framework and no audio library: plain Web Audio, strict TypeScript and Vite. Every control explains itself when you hover over it.
 
 ## Playing
@@ -31,13 +33,15 @@ No framework and no audio library: plain Web Audio, strict TypeScript and Vite. 
 | `i` | world, to draw a trip / back to the roll |
 | `n` | roam on / off |
 | `b` `v` `c` | on the roll: draw, lasso, erase · on the map: walk (`b`), draw path (`v`) |
+| `q` | on the roll: dynamics · on the map: snap on / off |
+| `-` `=` | on the roll, with notes selected: softer / louder |
 | ⌘a ⌘c ⌘x ⌘v | select all notes, copy, cut, paste (into any loop) |
-| ⌫ | delete the selected notes |
+| ⌫ | delete the selected notes, or the selected point of the path |
 | `↑` `↓` `←` `→` | on the map: walk |
 | `↑` `↓` | on the roll, with notes selected: move them a step earlier / later (shift: a beat) |
 | `←` `→` | on the roll, with notes selected: a semitone down / up (shift: an octave); otherwise the previous / next sound |
-| ⌘z | undo a change to the notes or the path |
-| esc | drop the selection; otherwise stop, end the trip and silence everything; while typing a tempo or a name, cancel it |
+| ⌘z ⇧⌘z | undo / redo a change to the notes, the path, where a loop stands or a theme |
+| esc | drop the selected notes or point; otherwise stop, end the trip and silence everything; while typing a tempo or a name, cancel it |
 | mouse or touch on the dots | play; drag to glide across notes; lower on a dot is louder |
 
 **scale**: next to the keyboard, a home note and a scale. What you play or draw moves to the nearest note of the scale; dots outside it are small. *all notes* moves nothing. Each place has its own.
@@ -63,12 +67,13 @@ The **roll** shows the current loop over the keyboard: each column sits above it
 - **draw** (`b`): click to add a note (dotted where it will go), drag down to make it longer. The next note takes the last length you drew. Click a note to remove it, drag it to move it, drag its lower edge to change its length. Shift-drag lassoes.
 - **lasso** (`v`): drag round notes to select them (shift adds). Drag one to move them all, drag a lower edge to lengthen them all, use the arrows to nudge, ⌫ or **delete** to remove, ⌘c ⌘v to copy them into another loop. A note pasted, dragged or nudged onto another note of the same pitch and step replaces it.
 - **erase** (`c`): click or drag over notes. A right-drag erases with any tool.
+- **dynamics** (`q`): how loud each note is. The brighter middle of a note is its loudness: as wide as the note is full, a thin line is barely there. Drag a note up for louder, down for softer. Drag round several first and they change together; shift-drag one of them for a crescendo or a fade, from the first to the last. ⌥-drag does the same with any other tool, and the next note you draw is as loud as the last one you set. The line under the roll says it in percent. Notes played on a midi keyboard keep the loudness you played them with.
 
-**rec** records what you play into the current loop, on the nearest step, while it keeps going round (overdub). It goes by what you hear, so a take is in time on bluetooth headphones too, as far as the browser knows how late they are. **undo** takes back the last change to the notes, a whole recorded take at once. **click** sounds a metronome; **bpm** sets the tempo.
+**rec** records what you play into the current loop, on the nearest step, while it keeps going round (overdub). It goes by what you hear, so a take is in time on bluetooth headphones too, as far as the browser knows how late they are. **undo** takes back the last change, a whole recorded take at once, and **redo** makes it again; travelling to another place starts afresh. **click** sounds a metronome; **bpm** sets the tempo.
 
 ## Places
 
-A place is a whole song: eight loops with their sounds, the tempo, the scale and the map. Twelve come with the synth: desert, jungle, ancient, space and water. Clicking one travels there: at the next bar when playing, while the old place fades into it (see **blend**, below).
+A place is a whole song: eight loops with their sounds, the tempo, the scale, where the loops stand, the path among them and the theme. Twelve come with the synth: desert, jungle, ancient, space and water. Clicking one travels there: at the next bar when playing, while the old place fades into it (see **blend**, below).
 
 **Changes are never lost.** In a place of your own, everything you do is kept as you do it. A factory place stays as it was: change one and leave, and your version is kept beside it (*canopy 2*). An empty place you changed is kept too, even with only its sounds shaped (*untitled 1*). A * after the name says it has changed. Turning loops on and off and walking are playing, not changes.
 
@@ -89,21 +94,41 @@ To **change the order**, drag the dotted line between two stops onto a place: a 
 Every loop has a spot on the map; the ring is you. With **roam** on you hear each loop by how near you are: close is full and clear, further off is quieter, darker and more of the room than the sound, and it moves left and right as you pass. What you play by hand is always near.
 
 - **walk** (`b`): drag, or use the arrow keys. Drag a loop to move it, click it to edit it, shift-click to turn it on or off.
-- **draw path** (`v`): drag to draw the way you walk, in any shape. Drag the path itself to pull that part of it into another shape. While the loops play you walk it in the bars you choose and come back to its start; take over with the arrows or the mouse at any time. **clear path** removes it, and **undo** takes back the last change.
-
-**land** says what the country looks like: *desert* (dunes and cactus), *jungle* (broken hills, a river, trees), *ancient* (stepped mounds and standing stones), *space* (craters and stars), *water* (islands and waves) or *plain* (only the hills of the loops). The factory places have the land of their kind; pick one for your own. It is kept with the place.
+- **draw path** (`v`): the way you walk by yourself, round and round, in the bars you choose, while the loops play. Take over with the arrows or the mouse at any time.
+  - Drag to draw it freely: it becomes a few points you can move. Or click, to add one point after another; click a loop to lead the path to it.
+  - Drag a point to move it, or the line between two to pull a new point out of it. Right-click a point to take it out, or click it and press ⌫ (**remove point**).
+  - **snap** (`q`): points land on the loops when near, and line up with each other and with the loops; thin lines show with what.
+  - **round** bends the path smoothly through its points; off, it goes straight from one to the next.
+  - **clear path** removes it. The filled point is where it starts.
 
 The hills are the loops, higher as they sound, with a bump for each note. The land spreads with space, moves with motion and the level, and roughens with color; tone sets how many lines are drawn. It moves only while it is shown, and takes a new shape thirty times a second.
 
-## Colours
+## Themes
 
-**colours**, at the top right, sets the colours. *by place* follows the land of the place you are at, so they change as you travel; a new place is plain, black and white. *black and white*, or any one of the lands, stays the same everywhere. The colours are yours, not the place's: they are not in an exported file.
+A theme is how a country looks: its **shape** (the relief), its **colours** and the **items** that stand on it. Six come with the synth: *desert* (dunes and cactus), *jungle* (broken hills, a river, trees), *ancient* (stepped mounds and standing stones), *space* (craters and stars), *water* (islands and waves) and *plain* (black and white, only the hills of the loops).
+
+| | the place | the world |
+|---|---|---|
+| what it is | one song | the project: all the places together |
+| has | its loops, tempo and scale, where the loops stand, the path, its theme | its theme, the trip, the blend |
+| you see it in | the roll and the map | the world |
+| kept | with the place, and in its exported file | in the browser |
+
+So the colours follow you: at a place the screen wears the place's theme, and in the world the world's, which also fills the country between the places. Each place keeps its own shape and items there. **theme** under the map sets the one of the place, **theme** under the world the one of the world, and **everywhere** wears the colours of the world at every place too.
+
+**Make your own** in the **themes** tab on the left. It works on what you are looking at: *theme of* says which place, or the world. **new** starts from the theme you see and gives you a copy to change:
+
+- **ground**, **ink**, **low** and **high** are its colours; everything else on the screen is mixed from them. Ink that would be hard to read on the ground is moved lighter or darker.
+- **shape** is the relief under it, one of the six.
+- **items** are pictures of 12 by 12 squares, up to six. Draw with the low, high or ink colour; start on a square of the same colour, or right-drag, to rub out. **on** says where they stand (*low* ground, *middle* slopes, *high* hills or *anywhere*), **size** how big, **often** how many. **flip** turns one round.
+
+The map changes as you draw, and undo works here too. A theme can be given to any number of places, and changes in all of them at once. Delete one and its places become plain. **export** takes the theme along with the place.
 
 ## Making files
 
 - **tape** (at the top) records everything you hear, live playing too, to a 24 bit wav. Click again to stop and keep it.
 - **wav** renders one whole round of the loops that are on (with roam on, the route too; 64 bars at most). Its end runs into its start, so it loops in a game or a film without a seam.
-- **export trip** (in the world view) makes one zip for the whole trip: a wav for each place, numbered in order, each one whole round that loops without a seam, and `trip.json`, which lists the stops in order with their file, tempo, how long to stay and how long the loop is (bars and seconds), and the blend: `blendBars`, counted in the tempo of the place you leave, and `fadeShare` (0 abrupt to 1 long). A place visited twice has one file. The files do not have the blends in them: the game crossfades from one to the next.
+- **export trip** (in the world view) makes one zip for the whole trip: a wav for each place, numbered in order, each one whole round that loops without a seam, and `trip.json`, which lists the stops in order with their file, land and theme, tempo, how long to stay and how long the loop is (bars and seconds), and the blend: `blendBars`, counted in the tempo of the place you leave, and `fadeShare` (0 abrupt to 1 long). A place visited twice has one file. The files do not have the blends in them: the game crossfades from one to the next.
 - **stems** does the same with a file for each loop, all the same length, to fade in and out in a game engine or mix in a daw.
 
 ## The knobs
@@ -131,7 +156,7 @@ Every loop has all of this to itself, macros, echo and room included.
 
 78 factory presets in five kinds: keys, pads, textures, hits (drums, bells, shakers) and nature (wind, water, birds, insects). They are set to about the same loudness within a kind. Search by name, kind or land (*jungle* finds the frogs, the log drum and the vine harp), filter by kind, star the ones you like (★), and **save as** to keep the current loop's sound as your own (under *mine*, with × to delete). A sound that differs from its preset, in a setting or a macro, shows * after its name until you save it or turn it back.
 
-Everything is kept in the browser (`localStorage`, key `roam:v1`; what was kept under `loam:v1`, the synth's old name, is read once): where you are, your places, the trip, stars, your presets, tempo, volume, octave and the view. When the browser cannot keep a change (its storage is full, or turned off), **not saved** shows at the top right, and closing the tab asks first: **export** the place, or delete places or sounds to make room.
+Everything is kept in the browser (`localStorage`, key `roam:v1`; what was kept under `loam:v1`, the synth's old name, is read once): where you are, your places and themes, the trip, stars, your presets, tempo, volume, octave and the view. When the browser cannot keep a change (its storage is full, or turned off), **not saved** shows at the top right, and closing the tab asks first: **export** the place, or delete places or sounds to make room.
 
 ## How it is built
 
@@ -143,9 +168,12 @@ src/
   atlas.ts          where you are: travelling, keeping changes, the trip, bringing two tabs together
   places.ts         the factory places, written as short scores
   scales.ts         the scales, moving a note into one, wandering in one
-  lands.ts          the lands and the colour themes
+  lands.ts          the lands, and the themes people make
+  pixels.ts         the items of a theme, and the ones to start from
+  colour.ts         mixing colours, and keeping them readable
+  history.ts        undo and redo
   world.ts          where each place is in the world
-  walk.ts           the map's geometry: what is heard from where, and walking, drawing and pulling a path
+  walk.ts           the map's geometry: what is heard from where, and walking, drawing and bending a path
   midi.ts           web midi in
   zip.ts            packs files into a zip
   audio/
@@ -168,15 +196,16 @@ src/
     contour.ts      the land under it (marching squares over moving noise)
     terrain.ts      what each land adds: its relief and the marks drawn on it
     ink.ts          the theme's colours, for the canvases
+    themes.ts       the list of themes, and the panel to make one
     knob.ts         the drawn knobs
     deck.ts         a knob for every setting of the patch
-    roll.ts         the loop editor, lined up with the keyboard: draw, lasso, erase
+    roll.ts         the loop editor, lined up with the keyboard: draw, lasso, erase, dynamics
     keyboard.ts     the dot keyboard
     browser.ts      the preset list
     noise.ts        3d gradient noise
     dom.ts          small helpers for elements
 tests/smoke.test.mjs   starts the synth and plays the parts, several at a time
-tests/parts/           keys, loops, long, layers, places, kept, tabs, trips, roam, lands, world, export, levels, sleep, screens
+tests/parts/           keys, loops, long, dynamics, layers, places, kept, tabs, trips, roam, lands, themes, world, export, levels, sleep, screens
 ```
 
 There are four reverb rooms (0.8, 3, 6 and 10 seconds), shared by all loops and opened only when a sound needs them; **room** blends the two nearest. Travelling gives the new place fresh strips, and the old ones close once they have rung out.
@@ -186,3 +215,7 @@ After a minute with nothing playing and nothing ringing the audio sleeps, so a t
 `npm test` runs every part; `node tests/smoke.test.mjs roam places` runs some.
 
 The test uses Playwright's Chromium when it is installed (`npx playwright-core install chromium`), and otherwise `$CHROME` or an installed Chrome. `SHOTS=<dir> npm test` keeps screenshots; `FAKE_AUDIO=1` renders sound without an output device.
+
+## Publishing
+
+`npm run build` makes a plain static site in `dist/`: no server, no keys, nothing sent anywhere. `netlify.toml` tells Netlify how to build it. What people make stays in their own browser.

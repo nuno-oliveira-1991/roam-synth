@@ -1,11 +1,14 @@
-import type { Land } from '../lands.ts';
+import { baseOf, type Country, type Land } from '../lands.ts';
+import { INKS, isBlank, inkAt, SIDE, type Height, type Item, type InkKey } from '../pixels.ts';
 import { away, WIDE, type Spot } from '../walk.ts';
+import type { Ink } from './ink.ts';
 import { noise3 } from './noise.ts';
 
 type Stroke = number[];
 
 interface Mark {
   strokes: Stroke[];
+  item?: Item;
   from: number;
   to: number;
   often: number;
@@ -17,7 +20,14 @@ export interface Planted {
   mark: Mark;
 }
 
-export type Ground = Land | readonly (Spot & { land: Land })[];
+export interface World {
+  sites: readonly (Spot & { land: Country })[];
+  rest: Country;
+}
+
+export type Ground = Country | World;
+
+const whole = (ground: Ground): ground is Country => typeof ground === 'string' || !('sites' in ground);
 
 type Relief = (u: number, v: number) => number;
 
@@ -116,44 +126,67 @@ const chance = (i: number, j: number, k: number): number => {
 };
 
 function reliefAt(ground: Ground): Relief {
-  if (typeof ground === 'string') return RELIEF[ground];
+  if (whole(ground)) return RELIEF[baseOf(ground)];
+  const rest = RELIEF[baseOf(ground.rest)];
   return (u, v) => {
     const here = { x: (u / WIDE + 1) / 2, y: (v + 1) / 2 };
     let [sum, weight] = [0, 0];
-    for (const { x, y, land } of ground) {
+    for (const { x, y, land } of ground.sites) {
       const near = Math.exp(-((away(here, { x, y }) / REGION) ** 2));
       if (near < 0.01) continue;
-      const [a, b] = LANDMARK[land];
-      sum += near * RELIEF[land](u - (x * 2 - 1) * WIDE + a, v - (y * 2 - 1) + b);
+      const [a, b] = LANDMARK[baseOf(land)];
+      sum += near * RELIEF[baseOf(land)](u - (x * 2 - 1) * WIDE + a, v - (y * 2 - 1) + b);
       weight += near;
     }
-    return sum / Math.max(1, weight);
+    return sum / Math.max(1, weight) + Math.max(0, 1 - weight) * rest(u, v);
   };
 }
 
-function landAt(ground: Ground, spot: Spot): Land {
-  if (typeof ground === 'string') return ground;
-  const nearest = ground.reduce<(Spot & { land: Land }) | null>((best, r) => (!best || away(r, spot) < away(best, spot) ? r : best), null);
-  return nearest && away(nearest, spot) < REGION * 1.3 ? nearest.land : 'plain';
+function landAt(ground: Ground, spot: Spot): Country {
+  if (whole(ground)) return ground;
+  const nearest = ground.sites.reduce<(Spot & { land: Country }) | null>((best, r) => (!best || away(r, spot) < away(best, spot) ? r : best), null);
+  return nearest && away(nearest, spot) < REGION * 1.3 ? nearest.land : ground.rest;
 }
 
 export function reliefOf(ground: Ground, cols: number, rows: number, aspect: number): Float32Array {
   const out = new Float32Array(cols * rows);
   const at = reliefAt(ground);
-  if (ground === 'plain') return out;
-  const wide = typeof ground === 'string' ? aspect : WIDE;
+  if (whole(ground) && baseOf(ground) === 'plain') return out;
+  const wide = whole(ground) ? aspect : WIDE;
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) out[j * cols + i] = at(((i / (cols - 1)) * 2 - 1) * wide, (j / (rows - 1)) * 2 - 1);
   return out;
 }
 
+const HEIGHTS: Record<Height, [number, number]> = { anywhere: [-9, 9], low: [-9, 0.16], middle: [0.16, 0.5], high: [0.5, 9] };
+
+const OFTEN = 0.7;
+
+const planted = new WeakMap<Item, Mark>();
+
+function markOf(item: Item): Mark {
+  const known = planted.get(item);
+  if (known) return known;
+  const [from, to] = HEIGHTS[item.ground];
+  const mark = { strokes: [], item, from, to, often: item.often * OFTEN };
+  planted.set(item, mark);
+  return mark;
+}
+
+const marksOf = (country: Country): Mark[] => (typeof country === 'string' ? MARKS[country] : country.items.filter((i) => !isBlank(i)).map(markOf));
+
+const clash = (a: Mark, b: Mark): boolean => a.item !== undefined && b.item !== undefined && a.from < b.to && b.from < a.to;
+
 export function plant(ground: Ground, width: number, height: number): Planted[] {
   return Array.from({ length: Math.ceil(height / GRID) }, (_, j) => j).flatMap((j) =>
-    Array.from({ length: Math.ceil(width / GRID) }, (_, i) => i).flatMap((i) =>
-      MARKS[landAt(ground, { x: ((i + 0.5) * GRID) / width, y: ((j + 0.5) * GRID) / height })].flatMap((mark, k): Planted[] => {
-        if (chance(i, j, k * 3) >= mark.often) return [];
-        return [{ x: (i + 0.15 + 0.7 * chance(i, j, k * 3 + 1)) * GRID, y: (j + 0.15 + 0.7 * chance(i, j, k * 3 + 2)) * GRID, mark }];
-      }),
-    ),
+    Array.from({ length: Math.ceil(width / GRID) }, (_, i) => i).flatMap((i) => {
+      const here: Planted[] = [];
+      marksOf(landAt(ground, { x: ((i + 0.5) * GRID) / width, y: ((j + 0.5) * GRID) / height })).forEach((mark, k) => {
+        if (chance(i, j, k * 3) >= mark.often || here.some((p) => clash(p.mark, mark))) return;
+        const [first, wide] = mark.item ? [0.3, 0.4] : [0.15, 0.7];
+        here.push({ x: (i + first + wide * chance(i, j, k * 3 + 1)) * GRID, y: (j + first + wide * chance(i, j, k * 3 + 2)) * GRID, mark });
+      });
+      return here;
+    }),
   );
 }
 
@@ -161,7 +194,40 @@ const EDGE = 0.06;
 
 export const shown = ({ from, to }: Mark, height: number): number => Math.max(0, Math.min(1, (height - from) / EDGE, (to - height) / EDGE));
 
-export function stamp(g: CanvasRenderingContext2D, { x, y, mark }: Planted): void {
+export function drawPixels(g: CanvasRenderingContext2D, pixels: string, ink: Ink, cell: number): void {
+  const colour: Record<InkKey, string> = { l: ink.low, h: ink.high, t: ink.fg };
+  for (const key of INKS) {
+    g.fillStyle = colour[key];
+    for (let i = 0; i < pixels.length; i++) if (inkAt(pixels, i) === key) g.fillRect((i % SIDE) * cell, Math.floor(i / SIDE) * cell, cell, cell);
+  }
+}
+
+export class Sprites {
+  private readonly made = new Map<string, HTMLCanvasElement>();
+
+  forget(): void {
+    this.made.clear();
+  }
+
+  of(pixels: string, ink: Ink): HTMLCanvasElement {
+    const known = this.made.get(pixels);
+    if (known) return known;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = SIDE;
+    const g = canvas.getContext('2d');
+    if (g) drawPixels(g, pixels, ink, 1);
+    if (this.made.size > 200) this.made.clear();
+    this.made.set(pixels, canvas);
+    return canvas;
+  }
+}
+
+export function stamp(g: CanvasRenderingContext2D, { x, y, mark }: Planted, sprites: Sprites, ink: Ink): void {
+  if (mark.item) {
+    const side = SIDE * mark.item.size;
+    g.drawImage(sprites.of(mark.item.pixels, ink), Math.round(x - side / 2), Math.round(y - side / 2), side, side);
+    return;
+  }
   g.beginPath();
   for (const s of mark.strokes) for (let n = 0; n < s.length; n += 2) {
     const [a, b] = [x + (s[n] ?? 0), y + (s[n + 1] ?? 0)];

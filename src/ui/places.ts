@@ -1,4 +1,5 @@
 import type { Place } from '../places.ts';
+import type { Country, LandId } from '../lands.ts';
 import type { Stop } from '../store.ts';
 import { button, clockOf, span, timeOf } from './dom.ts';
 
@@ -18,6 +19,8 @@ export interface PlaceView {
   heading: string | null;
   trip: readonly Stop[];
   at: number | null;
+  country: (id: LandId) => Country;
+  world: Country;
 }
 
 export class PlaceList {

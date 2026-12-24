@@ -1,12 +1,12 @@
 import { cleanMacros, cleanPatch, type Preset } from './audio/patch.ts';
 import { FACTORY } from './audio/presets.ts';
-import { themeOf, type Theme } from './lands.ts';
+import { cleanOwns, landOf, type LandId, type Own } from './lands.ts';
 import { PLACES, soundOf, type Place } from './places.ts';
 import { cleanSong, emptySong, type Song, type Sound } from './sequencer.ts';
 
 export type View = 'map' | 'roll' | 'world';
 
-export type Side = 'places' | 'sounds';
+export type Side = 'places' | 'sounds' | 'themes';
 
 export const STOP_CHOICES = [4, 8, 16, 32, 64, 128] as const;
 
@@ -37,7 +37,10 @@ export interface Saved {
   user: Preset[];
   volume: number;
   view: View;
-  theme: Theme;
+  world: LandId;
+  everywhere: boolean;
+  themes: Own[];
+  snap: boolean;
   low: number;
   song: Song;
   side: Side;
@@ -67,7 +70,10 @@ export const DEFAULTS: Saved = {
   user: [],
   volume: 0.8,
   view: 'roll',
-  theme: 'place',
+  world: 'plain',
+  everywhere: false,
+  themes: [],
+  snap: true,
   low: 48,
   song: emptySong(FIRST),
   side: 'places',
@@ -87,10 +93,13 @@ export function cleanPlace(raw: unknown): Place | null {
   return { id: typeof r.id === 'string' ? r.id : '', name: r.name.slice(0, 40), kind: 'mine', song: cleanSong(r.song, FIRST) };
 }
 
+const hasLand = (song: unknown): boolean => !!song && typeof song === 'object' && 'land' in song;
+
 function cleanPlaces(raw: unknown): Place[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((p: unknown): Place[] => {
     const place = cleanPlace(p);
+    if (place && !hasLand((p as Record<string, unknown>).song)) place.song.land = PLACES.find((f) => f.name === place.name.replace(/ \d+$/, ''))?.song.land ?? 'plain';
     return place?.id.startsWith('mine:') ? [place] : [];
   });
 }
@@ -131,21 +140,24 @@ function clean(r: Record<string, unknown> | null): Saved {
     ? { presetId: oldId, name: oldPreset.name, patch: cleanPatch(r.patch), macros: cleanMacros(r.macros, FIRST.macros), edited: r.edited === true }
     : FIRST;
   const places = cleanPlaces(r.places);
+  const themes = cleanOwns(r.themes);
   const known = new Set([...PLACES, ...places].map((p) => p.id));
   const placeId = typeof r.placeId === 'string' && known.has(r.placeId) ? r.placeId : '';
   const factory = PLACES.find((p) => p.id === placeId);
   const song = cleanSong(r.song, fallback);
-  const lands = r.song && typeof r.song === 'object' && 'land' in r.song;
-  if (factory && !lands) song.land = factory.song.land;
+  if (factory && !hasLand(r.song)) song.land = factory.song.land;
   return {
     starred: Array.isArray(r.starred) ? r.starred.filter((s): s is string => typeof s === 'string') : [],
     user,
     volume: num(r.volume, DEFAULTS.volume, 0, 1),
     view: r.view === 'map' || r.view === 'world' ? r.view : 'roll',
-    theme: themeOf(r.theme),
+    world: landOf(r.world ?? r.theme),
+    everywhere: r.everywhere === true || (r.world === undefined && typeof r.theme === 'string' && r.theme !== 'place'),
+    themes,
+    snap: r.snap !== false,
     low: Math.round(num(r.low, DEFAULTS.low, 24, 72) / 12) * 12,
     song,
-    side: r.side === 'sounds' ? 'sounds' : 'places',
+    side: r.side === 'sounds' || r.side === 'themes' ? r.side : 'places',
     placeId,
     edited: r.edited !== false || placeId !== r.placeId,
     visit: typeof r.visit === 'string' && r.visit.startsWith('mine:') ? r.visit : DEFAULTS.visit,
