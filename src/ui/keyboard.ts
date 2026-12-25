@@ -1,11 +1,13 @@
 import { inScale } from '../scales.ts';
 
-export const SPAN = 37;
+export const WIDE = 37;
+
+export const NARROW = 25;
 
 export const isBlack = (note: number): boolean => [1, 3, 6, 8, 10].includes(((note % 12) + 12) % 12);
 
-export function layout(low: number): { note: number; x: number; black: boolean }[] & { white: number } {
-  const notes = Array.from({ length: SPAN }, (_, i) => low + i);
+export function layout(low: number, span = WIDE): { note: number; x: number; black: boolean }[] & { white: number } {
+  const notes = Array.from({ length: span }, (_, i) => low + i);
   const whites = notes.filter((n) => !isBlack(n)).length;
   let w = 0;
   const keys = notes.map((note) => {
@@ -31,6 +33,7 @@ export class Keyboard {
   private readonly el: HTMLElement;
   private readonly events: KeyboardEvents;
   private low = 48;
+  private span = WIDE;
   private root = 0;
   private scale = 'all notes';
   private keys = new Map<number, HTMLElement>();
@@ -43,8 +46,9 @@ export class Keyboard {
     this.wire();
   }
 
-  setRange(low: number, root: number, scale: string): void {
+  setRange(low: number, span: number, root: number, scale: string): void {
     this.low = low;
+    this.span = span;
     this.root = root;
     this.scale = scale;
     this.build();
@@ -65,7 +69,7 @@ export class Keyboard {
   private build(): void {
     this.el.replaceChildren();
     this.keys.clear();
-    const keys = layout(this.low);
+    const keys = layout(this.low, this.span);
     for (const { note, x, black } of keys) {
       const key = document.createElement('button');
       key.type = 'button';

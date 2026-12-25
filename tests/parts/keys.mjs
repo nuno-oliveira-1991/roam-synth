@@ -133,7 +133,7 @@ export default async function keys({ page, step, shot }) {
     const { Deck } = await import('/src/ui/deck.ts');
     const root = document.createElement('div');
     let now = FACTORY[0].patch;
-    const deck = new Deck(root, now, (patch) => (now = patch));
+    const deck = new Deck(root, document.createElement('div'), now, (patch) => (now = patch));
     const knobs = [...root.querySelectorAll('.knob')];
     return FACTORY.flatMap(({ name, patch }) => {
       now = patch;

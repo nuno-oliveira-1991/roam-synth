@@ -5,6 +5,7 @@ import { Doze } from './audio/doze.ts';
 import { Engine, type Trail } from './audio/engine.ts';
 import { MACRO_HELP, MACROS, sameSound, type Macros, type Patch, type Preset } from './audio/patch.ts';
 import { FACTORY } from './audio/presets.ts';
+import { claimSpeaker, keepLit } from './audio/session.ts';
 import { Tape } from './audio/tape.ts';
 import { download } from './audio/wav.ts';
 import { baseOf, cleanOwn, cleanOwns, countryOf, helpOf, idOf, landOf, LANDS, nameOf, ownFrom, unusedName, variablesOf, welcome, type Colours, type Country, type LandId, type Own } from './lands.ts';
@@ -14,11 +15,11 @@ import { zip, type Entry } from './zip.ts';
 import { soundOf, type Place } from './places.ts';
 import { SCALES, snap } from './scales.ts';
 import { BAR_CHOICES, has, MIX, ROUTE_CHOICES, Sequencer, STEPS_PER_BAR, youAt, type Mix, type SeqNote, type Sound } from './sequencer.ts';
-import { BLEND_CHOICES, cleanPlace, FADE_CHOICES, load, news, save, type Saved, type Side, type View } from './store.ts';
+import { BLEND_CHOICES, cleanPlace, FADE_CHOICES, load, news, save, type Panel, type Saved, type Side, type View } from './store.ts';
 import { Browser } from './ui/browser.ts';
 import { Deck } from './ui/deck.ts';
 import { $, button } from './ui/dom.ts';
-import { Keyboard, noteName, SPAN } from './ui/keyboard.ts';
+import { Keyboard, NARROW, noteName, WIDE } from './ui/keyboard.ts';
 import { Knob } from './ui/knob.ts';
 import { LoopList } from './ui/loops.ts';
 import { TravelMap, type MapTool } from './ui/map.ts';
@@ -37,6 +38,13 @@ declare global {
 
 const CODES = ['KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY', 'KeyH', 'KeyU', 'KeyJ', 'KeyK', 'KeyO', 'KeyL', 'KeyP', 'Semicolon'];
 
+const small = window.matchMedia('(max-width: 860px), (max-height: 500px)');
+const narrow = window.matchMedia('(max-width: 560px)');
+const touch = window.matchMedia('(pointer: coarse)');
+const span = (): number => (narrow.matches ? NARROW : WIDE);
+const highest = (): number => 108 - (span() - 1);
+
+claimSpeaker();
 const audio = new AudioContext({ latencyHint: 'interactive' });
 const engine = new Engine(audio);
 const tape = new Tape(audio, engine.output);
@@ -240,7 +248,7 @@ function setMix(i: number, key: keyof Mix, v: number): void {
   persist();
 }
 
-const deck = new Deck($('#deck'), sound().patch, (patch: Patch) => {
+const deck = new Deck($('#deck'), $('#groups'), sound().patch, (patch: Patch) => {
   sound().patch = patch;
   engine.setPatch(patch);
   soundChanged();
@@ -383,6 +391,8 @@ const keyboard = new Keyboard($('#keyboard'), {
 
 const deleteBtn = $<HTMLButtonElement>('#delete');
 const where = $('#where');
+const pageUp = $<HTMLButtonElement>('#page-up');
+const pageDown = $<HTMLButtonElement>('#page-down');
 const roll = new Roll($<HTMLCanvasElement>('#roll'), {
   before: () => seq.remember(),
   changed: () => {
@@ -402,6 +412,11 @@ const roll = new Roll($<HTMLCanvasElement>('#roll'), {
   },
   hover: (w) => {
     where.textContent = w;
+  },
+  paged: (pages) => {
+    $('#page').hidden = !pages;
+    pageUp.disabled = !pages?.before;
+    pageDown.disabled = !pages?.after;
   },
 });
 
@@ -595,30 +610,39 @@ themeInput.addEventListener('blur', () =>
 const octave = $('#octave');
 function bringIntoView(): void {
   const notes = seq.loop.notes.map((n) => n.note);
-  if (!notes.length || notes.some((n) => n >= state.low && n < state.low + SPAN)) return;
-  state.low = Math.min(72, Math.max(24, Math.floor(Math.min(...notes) / 12) * 12));
+  if (!notes.length || notes.some((n) => n >= state.low && n < state.low + span())) return;
+  state.low = Math.min(highest(), Math.max(24, Math.floor(Math.min(...notes) / 12) * 12));
 }
 
 function showRange(): void {
   const { root, scale } = seq.song;
-  keyboard.setRange(state.low, root, scale);
+  state.low = Math.min(highest(), state.low);
+  keyboard.setRange(state.low, span(), root, scale);
   roll.setScale(root, scale);
   rootSelect.value = String(root);
   scaleSelect.value = scale;
   scaleSelect.title = `scale: what you play and draw is moved to its nearest note · ${scale}: ${SCALES.find((s) => s.id === scale)?.help ?? ''}`;
   octave.textContent = noteName(state.low);
-  roll.set(seq.loop, state.low);
+  roll.set(seq.loop, state.low, span());
 }
 
 function shift(by: number): void {
-  state.low = Math.min(72, Math.max(24, state.low + by * 12));
+  state.low = Math.min(highest(), Math.max(24, state.low + by * 12));
   showRange();
   persist();
 }
 
 const doze = new Doze(engine, () => seq.playing || tape.running);
-for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, () => void doze.wake(), { capture: true });
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const) window.addEventListener(type, () => void doze.wake(), { capture: true });
 for (const type of ['pointermove', 'focus'] as const) window.addEventListener(type, () => doze.stir());
+
+function returned(): void {
+  if (document.hidden) return;
+  void doze.back();
+  showTransport();
+}
+document.addEventListener('visibilitychange', returned);
+window.addEventListener('pageshow', returned);
 
 const hold = $<HTMLButtonElement>('#hold');
 let holdOn = false;
@@ -645,6 +669,7 @@ function showTransport(): void {
   recBtn.classList.toggle('armed', seq.recording && seq.playing);
   clickBtn.classList.toggle('active', seq.song.click);
   if (document.activeElement !== bpm) bpm.value = String(seq.song.bpm);
+  if (touch.matches) void keepLit(seq.playing);
 }
 
 function toggle(): void {
@@ -792,6 +817,8 @@ function showHistory(): void {
 seq.history.changed = showHistory;
 showHistory();
 deleteBtn.addEventListener('click', () => roll.deleteSelected());
+pageUp.addEventListener('click', () => roll.page(-1));
+pageDown.addEventListener('click', () => roll.page(1));
 
 const toolSeg = $('#tool');
 function setTool(t: Tool): void {
@@ -1213,13 +1240,33 @@ function showView(v: View): void {
   $('#world-tools').hidden = v !== 'world';
   walkKeys.clear();
   showLand();
-  travelMap.setAnimated(v === 'map');
-  world.setAnimated(v === 'world');
+  animate();
   persist();
 }
+
+const app = $('#app');
+function animate(): void {
+  const seen = !small.matches || state.panel === 'stage';
+  travelMap.setAnimated(seen && state.view === 'map');
+  world.setAnimated(seen && state.view === 'world');
+}
+function showPanel(panel: Panel): void {
+  state.panel = panel;
+  app.dataset.panel = panel;
+  for (const b of views.querySelectorAll<HTMLElement>('[data-panel]')) b.classList.toggle('active', b.dataset.panel === panel);
+  animate();
+  persist();
+}
+small.addEventListener('change', animate);
+narrow.addEventListener('change', showRange);
 views.addEventListener('click', (e) => {
   const v = (e.target as HTMLElement).closest<HTMLElement>('[data-view]')?.dataset.view;
-  if (v === 'roll' || v === 'map' || v === 'world') showView(v);
+  if (v === 'roll' || v === 'map' || v === 'world') {
+    showPanel('stage');
+    showView(v);
+  }
+  const panel = (e.target as HTMLElement).closest<HTMLElement>('[data-panel]')?.dataset.panel;
+  if (panel === 'loops' || panel === 'knobs') showPanel(panel);
 });
 
 const PACE = 0.3;
@@ -1408,5 +1455,6 @@ showPlace();
 setTool('draw');
 setMapTool('walk');
 showSide(state.side);
+showPanel(state.panel);
 showView(state.view);
 window.roam = { engine, seq, roll, state, atlas, tape, sound, you };

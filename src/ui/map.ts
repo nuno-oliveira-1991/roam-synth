@@ -58,6 +58,7 @@ export class TravelMap {
   private readonly events: MapEvents;
   private readonly contour: Contour;
   private drag: Drag | null = null;
+  private finger = -1;
   private hover: Hit = null;
   private picked: number | null = null;
   private guide: Snapped | null = null;
@@ -305,10 +306,12 @@ export class TravelMap {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('pointerdown', (e) => {
       const { x, y, w, h, raw, hit, loop } = local(e);
+      if (this.drag) return;
       if (e.button === 2 && hit?.on === 'point') this.take(hit.index);
       if (e.button !== 0) return;
       e.preventDefault();
       this.canvas.setPointerCapture(e.pointerId);
+      this.finger = e.pointerId;
       if (loop !== null && e.shiftKey) this.events.turn(loop);
       else if (this.tool === 'walk') {
         this.drag = loop === null ? { mode: 'walk' } : { mode: 'spot', loop, x, y, moved: false };
@@ -329,6 +332,7 @@ export class TravelMap {
       this.refresh();
     });
     this.canvas.addEventListener('pointermove', (e) => {
+      if (this.drag && e.pointerId !== this.finger) return;
       const { x, y, w, h, raw, hit, loop } = local(e);
       const d = this.drag;
       if (!d) {
@@ -362,6 +366,7 @@ export class TravelMap {
       this.refresh();
     });
     const end = (e: PointerEvent) => {
+      if (e.pointerId !== this.finger) return;
       const { w, h } = local(e);
       const d = this.drag;
       const { points } = this;
@@ -385,7 +390,8 @@ export class TravelMap {
       this.refresh();
     });
     this.canvas.addEventListener('pointerup', end);
-    this.canvas.addEventListener('pointercancel', () => {
+    this.canvas.addEventListener('pointercancel', (e) => {
+      if (e.pointerId !== this.finger) return;
       this.drag = null;
       this.guide = null;
       this.refresh();

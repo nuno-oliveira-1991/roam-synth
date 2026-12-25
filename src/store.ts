@@ -6,6 +6,8 @@ import { cleanSong, emptySong, type Song, type Sound } from './sequencer.ts';
 
 export type View = 'map' | 'roll' | 'world';
 
+export type Panel = 'loops' | 'stage' | 'knobs';
+
 export type Side = 'places' | 'sounds' | 'themes';
 
 export const STOP_CHOICES = [4, 8, 16, 32, 64, 128] as const;
@@ -44,6 +46,7 @@ export interface Saved {
   low: number;
   song: Song;
   side: Side;
+  panel: Panel;
   placeId: string;
   edited: boolean;
   visit: string;
@@ -77,6 +80,7 @@ export const DEFAULTS: Saved = {
   low: 48,
   song: emptySong(FIRST),
   side: 'places',
+  panel: 'loops',
   placeId: '',
   edited: false,
   visit: 'mine:0',
@@ -155,9 +159,10 @@ function clean(r: Record<string, unknown> | null): Saved {
     everywhere: r.everywhere === true || (r.world === undefined && typeof r.theme === 'string' && r.theme !== 'place'),
     themes,
     snap: r.snap !== false,
-    low: Math.round(num(r.low, DEFAULTS.low, 24, 72) / 12) * 12,
+    low: Math.round(num(r.low, DEFAULTS.low, 24, 84) / 12) * 12,
     song,
     side: r.side === 'sounds' || r.side === 'themes' ? r.side : 'places',
+    panel: r.panel === 'stage' || r.panel === 'knobs' ? r.panel : 'loops',
     placeId,
     edited: r.edited !== false || placeId !== r.placeId,
     visit: typeof r.visit === 'string' && r.visit.startsWith('mine:') ? r.visit : DEFAULTS.visit,
@@ -193,10 +198,19 @@ function read(): string | null {
 
 const trailOf = (r: Record<string, unknown> | null): string[] => (Array.isArray(r?.trail) ? r.trail.filter((s): s is string => typeof s === 'string') : []);
 
+function firstVisit(): Saved {
+  const state = clean(null);
+  const place = PLACES[0];
+  if (!place) return state;
+  const song = cleanSong(structuredClone(place.song), FIRST);
+  const lowest = Math.min(...(song.loops[song.current]?.notes ?? []).map((n) => n.note), 84);
+  return { ...state, placeId: place.id, song, low: Math.max(24, Math.floor(lowest / 12) * 12) };
+}
+
 export function load(): Saved {
   const text = read();
   const raw = parse(text);
-  const state = clean(raw);
+  const state = raw ? clean(raw) : firstVisit();
   saves = [];
   note(text, JSON.stringify(state), trailOf(raw));
   return state;

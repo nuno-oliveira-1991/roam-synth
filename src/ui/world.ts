@@ -43,6 +43,7 @@ export class WorldMap {
   private ground: World = { sites: [], rest: 'plain' };
   private known = '';
   private drag: Drag | null = null;
+  private finger = -1;
   private leg: number | null = null;
   private ink: Ink;
 
@@ -181,9 +182,10 @@ export class WorldMap {
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (this.drag || e.button !== 0) return;
       e.preventDefault();
       this.canvas.setPointerCapture(e.pointerId);
+      this.finger = e.pointerId;
       const at = local(e);
       const over = this.siteAt(at);
       const stop = this.view.trip.findIndex((s) => s.id === over?.place.id);
@@ -195,6 +197,7 @@ export class WorldMap {
       this.contour.refresh();
     });
     this.canvas.addEventListener('pointermove', (e) => {
+      if (this.drag && e.pointerId !== this.finger) return;
       const at = local(e);
       const d = this.drag;
       if (!d) {
@@ -215,7 +218,8 @@ export class WorldMap {
       d.at = at;
       this.contour.refresh();
     });
-    this.canvas.addEventListener('pointerup', () => {
+    this.canvas.addEventListener('pointerup', (e) => {
+      if (e.pointerId !== this.finger) return;
       const d = this.drag;
       this.drag = null;
       this.leg = null;
@@ -228,7 +232,8 @@ export class WorldMap {
       }
       this.contour.refresh();
     });
-    this.canvas.addEventListener('pointercancel', () => {
+    this.canvas.addEventListener('pointercancel', (e) => {
+      if (e.pointerId !== this.finger) return;
       this.drag = null;
       this.contour.refresh();
     });

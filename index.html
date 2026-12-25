@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="a warm synth in the browser: eight loops that play together, places to keep them in, and a map to walk among them" />
     <meta name="color-scheme" content="dark light" />
     <title>-R-O-A-M-</title>
@@ -18,9 +18,11 @@
         <label class="field" title="tempo, in beats a minute">bpm <input id="bpm" type="number" min="30" max="240" step="1" title="tempo, in beats a minute · 30 to 240 · enter keeps it, esc cancels" /></label>
         <span class="sep"></span>
         <div class="seg" id="views">
+          <button type="button" class="btn" data-panel="loops" title="the loops, and the places, sounds and themes to pick from">loops</button>
           <button type="button" class="btn" data-view="roll" title="the current loop's notes, to draw and edit · m">roll</button>
           <button type="button" class="btn" data-view="map" title="the loops on a map: walk among them and hear what is near · m">map</button>
           <button type="button" class="btn" data-view="world" title="the world: every place on one map, to draw a trip through them · i">world</button>
+          <button type="button" class="btn" data-panel="knobs" title="the knobs: the sound and the mix of the current loop">knobs</button>
         </div>
         <span class="grow"></span>
         <div class="nav">
@@ -152,6 +154,10 @@
             <button id="delete" type="button" class="btn" title="remove the selected notes · ⌫" disabled>delete</button>
             <span class="sep"></span>
             <div class="seg" id="bars"></div>
+            <div class="seg" id="page" hidden>
+              <button id="page-up" type="button" class="btn" title="the bars of the loop before these">↑</button>
+              <button id="page-down" type="button" class="btn" title="the bars of the loop after these">↓</button>
+            </div>
             <button id="dup" type="button" class="btn" title="copy the current loop, notes and sound, into the next empty loop, go there and play the copy in its place">dup</button>
             <span class="sep"></span>
             <button id="undo" type="button" class="btn" title="take back the last change · ⌘z">undo</button>
@@ -199,6 +205,7 @@
               <div id="macros"></div>
               <div id="mix"></div>
             </div>
+            <div id="groups" class="seg"></div>
             <div id="deck"></div>
           </div>
 

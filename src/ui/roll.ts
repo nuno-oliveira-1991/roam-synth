@@ -3,7 +3,7 @@ import { snap } from '../scales.ts';
 import type { Loop, SeqNote } from '../sequencer.ts';
 import { STEPS_PER_BAR, stepsOf, withoutDoubles } from '../sequencer.ts';
 import { inkOf, type Ink } from './ink.ts';
-import { layout, noteName } from './keyboard.ts';
+import { layout, noteName, WIDE } from './keyboard.ts';
 
 export type Tool = 'draw' | 'lasso' | 'erase' | 'dynamics';
 
@@ -13,6 +13,7 @@ export interface RollEvents {
   preview: (note: number, velocity?: number) => void;
   selected: (count: number) => void;
   hover: (where: string) => void;
+  paged: (pages: { before: boolean; after: boolean } | null) => void;
 }
 
 type Drag =
@@ -63,11 +64,14 @@ export class Roll {
   private readonly events: RollEvents;
   private loop: Loop | null = null;
   private low = 48;
+  private span = WIDE;
   private root = 0;
   private scale = 'all notes';
   private keys = layout(48);
   private playhead: number | null = null;
   private drag: Drag | null = null;
+  private finger = -1;
+  private parked = false;
   private top = 0;
   private over = false;
   private wheeled = 0;
@@ -91,16 +95,18 @@ export class Roll {
     this.wire();
   }
 
-  set(loop: Loop, low: number): void {
+  set(loop: Loop, low: number, span = this.span): void {
     if (loop !== this.loop) {
       this.select([]);
       this.top = 0;
+      this.parked = false;
     }
     this.loop = loop;
     this.scroll(this.top);
-    if (low !== this.low) {
+    if (low !== this.low || span !== this.span) {
       this.low = low;
-      this.keys = layout(low);
+      this.span = span;
+      this.keys = layout(low, span);
     }
     for (const n of this.selection) if (!loop.notes.includes(n)) this.selection.delete(n);
     this.draw();
@@ -128,7 +134,14 @@ export class Roll {
   setPlayhead(step: number | null): void {
     if (step === this.playhead) return;
     this.playhead = step;
-    if (step !== null && !this.over && !this.drag && (step < this.top || step >= this.top + this.shown)) this.scroll(Math.floor(step / this.shown) * this.shown);
+    if (step === null || (step >= this.top && step < this.top + this.shown)) this.parked = false;
+    if (step !== null && !this.parked && !this.over && !this.drag && (step < this.top || step >= this.top + this.shown)) this.scroll(Math.floor(step / this.shown) * this.shown);
+    this.draw();
+  }
+
+  page(by: number): void {
+    this.scroll(this.top + by * this.shown);
+    this.parked = true;
     this.draw();
   }
 
@@ -235,6 +248,7 @@ export class Roll {
 
   private scroll(top: number): void {
     this.top = Math.max(0, Math.min(this.total - this.shown, Math.round(top)));
+    this.events.paged(this.total > this.shown ? { before: this.top > 0, after: this.top + this.shown < this.total } : null);
   }
 
   private get row(): number {
@@ -290,6 +304,7 @@ export class Roll {
   }
 
   draw(): void {
+    if (!this.canvas.offsetWidth) return;
     const { g, width: w, height: h, shades } = this;
     const { fg, dim } = this.ink;
     const loop = this.loop;
@@ -430,9 +445,10 @@ export class Roll {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('pointerdown', (e) => {
       const loop = this.loop;
-      if (!loop || (e.button !== 0 && e.button !== 2)) return;
+      if (!loop || this.drag || (e.button !== 0 && e.button !== 2)) return;
       e.preventDefault();
       this.canvas.setPointerCapture(e.pointerId);
+      this.finger = e.pointerId;
       const { x, y } = local(e);
       if (e.button === 2 || this.tool === 'erase') {
         const d = { mode: 'erase' as const, erased: false };
@@ -490,6 +506,7 @@ export class Roll {
       this.events.changed();
     });
     this.canvas.addEventListener('pointermove', (e) => {
+      if (this.drag && e.pointerId !== this.finger) return;
       const { x, y } = local(e);
       this.canvas.style.cursor = this.drag ? this.canvas.style.cursor : this.cursor(x, y, e.shiftKey);
       this.events.hover(this.where(x, y));
@@ -566,7 +583,8 @@ export class Roll {
       this.events.hover('');
       this.draw();
     });
-    const end = () => {
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== this.finger) return;
       const d = this.drag;
       this.drag = null;
       if (!d || !this.loop) return;

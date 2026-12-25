@@ -27,7 +27,7 @@ const browser = await chromium.launch({ headless: true, args }).catch((e) => {
   if (!exe) throw e;
   return chromium.launch({ headless: true, args, executablePath: exe });
 });
-const names = ['keys', 'loops', 'long', 'dynamics', 'layers', 'places', 'kept', 'tabs', 'trips', 'roam', 'lands', 'themes', 'world', 'export', 'levels', 'sleep', 'screens'];
+const names = ['keys', 'loops', 'long', 'dynamics', 'layers', 'places', 'kept', 'tabs', 'trips', 'roam', 'lands', 'themes', 'world', 'export', 'levels', 'sleep', 'screens', 'phone'];
 const asked = process.argv.slice(2);
 const parts = asked.length ? asked : names;
 const AT_ONCE = Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 3)));
@@ -40,6 +40,10 @@ async function play(name) {
   ctx.setDefaultTimeout(10000);
   ctx.on('weberror', (e) => errors.push(e.error().message));
   ctx.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await ctx.addInitScript(() => {
+    if (location.protocol === 'about:' || localStorage.getItem('roam:v1') || localStorage.getItem('loam:v1')) return;
+    localStorage.setItem('roam:v1', '{"edited":false}');
+  });
   const page = await ctx.newPage();
   const since = Date.now();
   let failure = null;

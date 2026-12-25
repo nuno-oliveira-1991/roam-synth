@@ -12,6 +12,8 @@ export type Trail = (note: number, velocity: number, start: number, end: number,
 
 const RING_OUT = 14;
 
+const STALL = 300;
+
 const LIMIT = -2;
 
 const LIMIT_RATIO = 20;
@@ -146,6 +148,12 @@ export class Engine {
 
   get awake(): boolean {
     return this.ctx.state === 'running';
+  }
+
+  async ticking(): Promise<boolean> {
+    const was = this.ctx.currentTime;
+    await new Promise((done) => setTimeout(done, STALL));
+    return this.ctx.currentTime !== was;
   }
 
   get heard(): number {

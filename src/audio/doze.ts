@@ -22,7 +22,21 @@ export class Doze {
     this.since = performance.now();
     if (this.engine.awake && !this.asleep) return Promise.resolve();
     this.asleep = false;
-    return this.engine.resume();
+    return this.rouse();
+  }
+
+  async back(): Promise<void> {
+    this.since = performance.now();
+    if (this.asleep) return;
+    if (this.engine.awake) {
+      if (await this.engine.ticking()) return;
+      await this.engine.suspend();
+    } else if (!this.busy()) return;
+    await this.rouse();
+  }
+
+  private rouse(): Promise<void> {
+    return this.engine.resume().catch(() => {});
   }
 
   stir(): void {

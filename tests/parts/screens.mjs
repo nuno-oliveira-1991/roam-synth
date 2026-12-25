@@ -16,9 +16,13 @@ export default async function screens({ page, step, shot }) {
   await shot('sounds');
   await page.click('[data-side="places"]');
 
-  step('a narrow screen stacks the lists above the instrument and does not scroll sideways');
+  step('a narrow screen shows one panel at a time and scrolls neither way');
   await page.setViewportSize({ width: 420, height: 900 });
   await page.waitForTimeout(200);
   assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 420);
-  await shot('narrow', { fullPage: true });
+  assert.ok((await page.evaluate(() => document.documentElement.scrollHeight)) <= 900);
+  for (const panel of ['loops', 'knobs']) {
+    await page.click(`[data-panel="${panel}"]`);
+    await shot(`narrow-${panel}`);
+  }
 }

@@ -1,4 +1,5 @@
 import { clamp, FILTERS, PARAMS, WAVES, type FilterType, type ParamSpec, type Patch, type Wave } from '../audio/patch.ts';
+import { button } from './dom.ts';
 import { Knob } from './knob.ts';
 
 const WAVE_NAMES: Record<Wave, string> = { sine: 'sine', triangle: 'tri', sawtooth: 'saw', square: 'sqr', reed: 'reed', string: 'string', choir: 'choir', glass: 'glass', organ: 'organ', pulse: 'pulse' };
@@ -53,12 +54,19 @@ export class Deck {
   private home: Patch;
   private readonly knobs: { knob: Knob; pos: (p: Patch) => number }[] = [];
 
-  constructor(root: HTMLElement, patch: Patch, onChange: (patch: Patch) => void) {
+  constructor(root: HTMLElement, tabs: HTMLElement, patch: Patch, onChange: (patch: Patch) => void) {
     this.patch = { ...patch };
     this.home = { ...patch };
     this.onChange = onChange;
     const groups = new Map<string, HTMLElement>();
+    const open = (name: string): void => {
+      for (const el of [...root.children, ...tabs.children]) if (el instanceof HTMLElement) el.classList.toggle('active', el.dataset.group === name);
+    };
     for (const name of GROUPS) {
+      const tab = button(name, 'btn', GROUP_HELP[name] ?? name);
+      tab.dataset.group = name;
+      tab.addEventListener('click', () => open(name));
+      tabs.append(tab);
       const g = document.createElement('section');
       g.className = 'group';
       g.dataset.group = name;
@@ -71,6 +79,7 @@ export class Deck {
       root.append(g);
       groups.set(name, row);
     }
+    open(GROUPS[0] ?? '');
     for (const group of GROUPS) {
       for (const c of CHOICES.filter((x) => x.group === group)) this.addChoice(c, groups.get(group));
       for (const spec of PARAMS.filter((x) => x.group === group)) this.addParam(spec, groups.get(group));

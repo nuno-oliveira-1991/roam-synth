@@ -4,7 +4,7 @@ An analog-style synth project to explore and try sound design tools and have fun
 
 The eight loops play together, each with its own instrument and its own room. Keep them as a *place* (a desert, a jungle, a temple, an orbit), walk among them on a map, and string places into a trip. For soundtracks, games, playing live, or an evening at home.
 
-Start here: pick a place on the left, press space, press `m` for the map, and drag yourself around it.
+Start here: press space to hear the first place, pick another on the left, press `m` for the map, and drag yourself around it.
 
 ```
 npm install
@@ -14,6 +14,8 @@ npm test           # type-checks, then plays it in headless Chrome, in parts sid
 ```
 
 Play it at [roam-synth.netlify.app](https://roam-synth.netlify.app/).
+
+On a phone, see [below](#on-a-phone).
 
 No framework and no audio library: plain Web Audio, strict TypeScript and Vite. Every control explains itself when you hover over it.
 
@@ -103,6 +105,17 @@ Every loop has a spot on the map; the ring is you. With **roam** on you hear eac
 
 The hills are the loops, higher as they sound, with a bump for each note. The land spreads with space, moves with motion and the level, and roughens with color; tone sets how many lines are drawn. It moves only while it is shown, and takes a new shape thirty times a second.
 
+## On a phone
+
+A small screen shows one panel at a time, picked at the top: **loops** (with the places, sounds and themes under them), **roll**, **map**, **world** and **knobs**. The transport is always there, and the keyboard stays under the roll, the map and the knobs. It works upright and on its side.
+
+- Upright the keyboard and the roll show two octaves instead of three, so the dots are big enough for a finger; − and + move them.
+- The line of tools under the roll and the map slides sideways for the rest.
+- In a loop of 16 or 32 bars, **↑** and **↓** in that line turn the pages of the roll.
+- The knobs are in five groups: osc, amp, filter, mod and fx.
+
+On an iPhone it sounds with the silent switch on too, like a music app, and stops other music. The screen stays lit while the loops play. After a call or another app, coming back wakes the sound; if it does not, touch the screen.
+
 ## Themes
 
 A theme is how a country looks: its **shape** (the relief), its **colours** and the **items** that stand on it. Six come with the synth: *desert* (dunes and cactus), *jungle* (broken hills, a river, trees), *ancient* (stepped mounds and standing stones), *space* (craters and stars), *water* (islands and waves) and *plain* (black and white, only the hills of the loops).
@@ -163,7 +176,7 @@ Everything is kept in the browser (`localStorage`, key `roam:v1`; what was kept 
 ```
 src/
   main.ts           wires the engine, the sequencer, the places, the panel, keys, midi and storage
-  store.ts          what is kept between visits, read back defensively, and what another tab has kept since
+  store.ts          what is kept between visits (a first visit starts at the first place), read back defensively, and what another tab has kept since
   sequencer.ts      the song: loops, their sounds and mix, the transport (scheduled ahead on the audio clock) and the recorder
   atlas.ts          where you are: travelling, keeping changes, the trip, bringing two tabs together
   places.ts         the factory places, written as short scores
@@ -185,6 +198,7 @@ src/
     strip.ts        one loop's chain: tremolo → distance → saturation → tilt → tape wow → chorus → level and pan → echo and room
     engine.ts       voices → strips → shared rooms → compressor → limiter → soft ceiling
     doze.ts         puts the audio to sleep when nothing sounds, and wakes it
+    session.ts      the phone's speaker, past the silent switch, and keeping the screen lit
     bounce.ts       renders a round of the loops offline, without a seam
     tape.ts         records the output (tape.worklet.ts runs on the audio thread)
     wav.ts          writes wav files
@@ -205,7 +219,7 @@ src/
     noise.ts        3d gradient noise
     dom.ts          small helpers for elements
 tests/smoke.test.mjs   starts the synth and plays the parts, several at a time
-tests/parts/           keys, loops, long, dynamics, layers, places, kept, tabs, trips, roam, lands, themes, world, export, levels, sleep, screens
+tests/parts/           keys, loops, long, dynamics, layers, places, kept, tabs, trips, roam, lands, themes, world, export, levels, sleep, screens, phone
 ```
 
 There are four reverb rooms (0.8, 3, 6 and 10 seconds), shared by all loops and opened only when a sound needs them; **room** blends the two nearest. Travelling gives the new place fresh strips, and the old ones close once they have rung out.
